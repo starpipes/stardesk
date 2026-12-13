@@ -43,11 +43,14 @@ function reminderCard(ctx) {
     unsupported: 'This browser cannot show notifications. Reminders will show inside the app instead.'
   }[p];
   let push = '';
-  if (reminders.pushAvailable() && ctx.sync.user) {
-    push = `<div class="note">${icon('bell')}<span>Phone alerts when the app is closed: <b>${st.pushOn ? 'On' : 'Off'}</b></span></div>
-      <div class="acts">${st.pushOn ? '<button type="button" class="btn" data-act="pushOff">Turn off alerts on this device</button>' : '<button type="button" class="btn primary" data-act="pushOn">Turn on alerts on this device</button>'}</div>`;
-  } else if (p === 'granted') {
-    push = `<div class="note">${icon('info')}<span>Alerts while the app is fully closed get switched on with cloud sync during setup.</span></div>`;
+  if (reminders.pushAvailable() && ctx.sync.user && p !== 'denied') {
+    push = st.pushOn
+      ? `<div class="note">${icon('bell')}<span>Alerts when the app is closed: <b>On</b> for this device. Turn them on once on each device you use.</span></div>
+        <div class="acts"><button type="button" class="btn" data-act="pushTest">Test with the app closed</button><button type="button" class="btn" data-act="pushOff">Turn off on this device</button></div>`
+      : `<div class="note">${icon('bell')}<span>Alerts when the app is closed: <b>Off</b> for this device. Turn them on so reminders reach you even when Star Desk is not open.</span></div>
+        <div class="acts"><button type="button" class="btn primary" data-act="pushOn"${st.pushBusy ? ' disabled' : ''}>Turn on alerts when closed</button></div>`;
+  } else if (reminders.pushAvailable() && !ctx.sync.user) {
+    push = `<div class="note">${icon('info')}<span>Sign in to sync (above) to get alerts even when the app is closed.</span></div>`;
   }
   return `<div class="card"><div class="set-row"><div class="tile t-amber">${icon('bell')}</div><div><h3>Reminders</h3><p>${text}</p></div></div>
     ${push}
@@ -116,11 +119,17 @@ export const actions = {
   async allowNotif(el, e, ctx) { const p = await reminders.askPermission(); toast(p === 'granted' ? 'Reminders are on' : 'Notifications were not allowed'); ctx.render(); },
   async testNotif() { await reminders.testReminder(); toast('Test reminder sent'); },
   async pushOn(el, e, ctx) {
-    try { await reminders.enablePush(sync.client()); st.pushOn = true; toast('Phone alerts are on for this device'); }
-    catch (err) { toast(err.message || 'Could not turn on alerts'); }
-    ctx.render();
+    st.pushBusy = true; ctx.render();
+    try { await reminders.enablePush(sync.client()); st.pushOn = true; toast('Alerts are on for this device, even when the app is closed'); }
+    catch (err) { toast(err.message || 'Could not turn on alerts', { duration: 6000 }); }
+    st.pushBusy = false; ctx.render();
   },
-  async pushOff(el, e, ctx) { await reminders.disablePush(sync.client()); st.pushOn = false; toast('Phone alerts are off for this device'); ctx.render(); },
+  async pushOff(el, e, ctx) { await reminders.disablePush(sync.client()); st.pushOn = false; toast('Alerts when closed are off for this device'); ctx.render(); },
+  pushTest() {
+    reminders.testPushTask();
+    sync.syncNow();
+    toast('Now close Star Desk fully. A test alert should arrive in 1–2 minutes.', { duration: 8000 });
+  },
   async install(el, e, ctx) {
     const p = window.__sdInstall;
     if (!p) return;

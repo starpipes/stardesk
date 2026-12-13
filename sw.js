@@ -1,6 +1,6 @@
 // Star Desk service worker: lets the app open offline, and shows reminders.
 // Change VERSION whenever any app file changes, so devices pick up the update.
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = `stardesk-${VERSION}`;
 const RUNTIME = 'stardesk-runtime';
 const SHELL = [
@@ -55,11 +55,16 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Star Desk reminder', {
-    body: d.body || '', tag: d.id || 'stardesk', renotify: true,
-    icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', data: { id: d.id },
-    actions: d.id ? [{ action: 'done', title: 'Done' }, { action: 'later', title: 'In 1 hour' }] : []
-  }));
+  e.waitUntil((async () => {
+    const tag = d.id || 'stardesk';
+    // Already on screen (the open app showed it): replace it quietly instead of alerting twice.
+    const shown = (await self.registration.getNotifications({ tag })).length > 0;
+    await self.registration.showNotification(d.title || 'Star Desk reminder', {
+      body: d.body || '', tag, renotify: !shown, silent: shown,
+      icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', data: { id: d.id },
+      actions: d.id && d.kind !== 'event' ? [{ action: 'done', title: 'Done' }, { action: 'later', title: 'In 1 hour' }] : []
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', e => {

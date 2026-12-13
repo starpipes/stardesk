@@ -69,21 +69,20 @@ create table if not exists public.reminder_log (
 );
 alter table public.reminder_log enable row level security; -- no rules: only the server can use it
 
-create or replace function public.due_reminders()
-returns table (id uuid, user_id uuid, title text, notes text, remind_at timestamptz)
+-- Tasks and calendar events whose reminder time has come and that have not been sent yet.
+drop function if exists public.due_reminders();
+create function public.due_reminders()
+returns table (id uuid, user_id uuid, kind text, title text, data jsonb, remind_at timestamptz)
 language sql security definer set search_path = public as $$
-  select r.id, r.user_id, r.data->>'title', r.data->>'notes', (r.data->>'remind_at')::timestamptz
+  select r.id, r.user_id, r.kind, r.data->>'title', r.data, t.at
   from records r
-  where r.kind = 'task'
+  cross join lateral (select nullif(r.data->>'remind_at', '')::timestamptz as at) t
+  where r.kind in ('task', 'event')
     and not r.deleted
     and coalesce((r.data->>'done')::boolean, false) = false
-    and coalesce(r.data->>'remind_at', '') <> ''
-    and (r.data->>'remind_at')::timestamptz <= now()
-    and (r.data->>'remind_at')::timestamptz > now() - interval '1 day'
-    and not exists (
-      select 1 from reminder_log l
-      where l.record_id = r.id and l.remind_at = (r.data->>'remind_at')::timestamptz
-    );
+    and t.at <= now()
+    and t.at > now() - interval '1 day'
+    and not exists (select 1 from reminder_log l where l.record_id = r.id and l.remind_at = t.at);
 $$;
 revoke execute on function public.due_reminders() from public, anon, authenticated;
 
@@ -116,3 +115,48 @@ create policy docs_update_own on storage.objects for update to authenticated
   with check (bucket_id = 'docs' and (storage.foldername(name))[1] = (select auth.uid()::text));
 create policy docs_delete_own on storage.objects for delete to authenticated
   using (bucket_id = 'docs' and (storage.foldername(name))[1] = (select auth.uid()::text));
+
+-- 8. Alerts while the app is closed. Nothing to paste: the send-reminders function makes
+--    its own alert keys on its first run and keeps them in Vault (encrypted).
+--    Deploy supabase/functions/send-reminders first, with "Verify JWT" turned off;
+--    the schedule below proves itself to the function with a secret that never leaves Vault.
+create extension if not exists pg_net with schema extensions;
+create extension if not exists pg_cron;
+
+do $$
+begin
+  if not exists (select 1 from vault.secrets where name = 'stardesk_cron_secret') then
+    perform vault.create_secret(replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''),
+      'stardesk_cron_secret', 'Star Desk: lets the schedule start the alert sender');
+  end if;
+end $$;
+
+-- The app asks for the public alert key when you turn alerts on for a device.
+create or replace function public.vapid_public_key()
+returns text language sql stable security definer set search_path = public as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'stardesk_vapid_public';
+$$;
+revoke execute on function public.vapid_public_key() from public, anon;
+grant execute on function public.vapid_public_key() to authenticated;
+
+-- When you have already seen a reminder in the open app, it is not sent again.
+create or replace function public.reminder_seen(p_id uuid, p_at timestamptz)
+returns void language sql security definer set search_path = public as $$
+  insert into reminder_log (record_id, remind_at)
+  select p_id, p_at where exists (select 1 from records where id = p_id and user_id = auth.uid())
+  on conflict do nothing;
+$$;
+revoke execute on function public.reminder_seen(uuid, timestamptz) from public, anon;
+grant execute on function public.reminder_seen(uuid, timestamptz) to authenticated;
+
+-- Every minute: send what is due. Once a day: forget old send records.
+select cron.schedule('stardesk-reminders', '* * * * *', $job$
+  select net.http_post(
+    url := 'https://yydtntjiqpnzwfkyfnqm.supabase.co/functions/v1/send-reminders',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'stardesk_cron_secret')),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 20000)
+$job$);
+select cron.schedule('stardesk-reminder-log-cleanup', '17 3 * * *',
+  $job$ delete from public.reminder_log where sent_at < now() - interval '30 days' $job$);

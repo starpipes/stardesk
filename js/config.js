@@ -4,9 +4,8 @@
 export const CONFIG = {
   supabaseUrl: 'https://yydtntjiqpnzwfkyfnqm.supabase.co',
   supabaseKey: 'sb_publishable_dDvOA7T0RqtL9solmvPG1A_wVT0mMNP',
-  // Public key for phone alerts while the app is closed (added during setup).
-  vapidPublicKey: '',
+  // (Alerts while the app is closed need no setting here: the app asks Supabase for the public key.)
   userName: 'Nilin',
   userTitle: 'Head of Finance',
-  version: '1.1.0'
+  version: '1.2.0'
 };
