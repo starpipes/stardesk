@@ -6,6 +6,9 @@ import { CONFIG } from '../config.js';
 import { esc, icon, toast } from '../ui.js';
 import { todayYmd, ago } from '../dates.js';
 import { pageHead, syncInfo } from '../components.js';
+import { listPeople, openPeopleManager } from '../people.js';
+import { fmtShort } from '../money.js';
+import { renewalsDue } from './facilities.js';
 
 const st = { mode: 'signin', busy: false, pushOn: null };
 const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -58,8 +61,21 @@ function installCard() {
     ${can ? '<div class="acts"><button type="button" class="btn primary" data-act="install">Install app</button></div>' : ''}</div>`;
 }
 
+function facSummary(today) {
+  const fs = store.list('facility');
+  if (!fs.length) return 'Limits & renewals';
+  const due = renewalsDue(today).length;
+  return due ? `${due} renewal${due > 1 ? 's' : ''} due` : fmtShort(fs.filter(f => !f.is_sublimit).reduce((s, f) => s + (+f.limit || 0), 0));
+}
+function loanSummary() {
+  const ls = store.list('loan').filter(l => !l.closed);
+  if (!ls.length) return 'Outstanding & EMIs';
+  return `${ls.length} active`;
+}
+
 export function render(ctx) {
   const info = syncInfo(ctx.sync);
+  const people = listPeople();
   return `
   ${pageHead({ title: 'Settings', sub: 'Sync, reminders, install and backup' })}
   <div class="page">
@@ -68,17 +84,19 @@ export function render(ctx) {
       <div class="hide-desk">
         <div class="sh" style="margin:6px 2px 10px"><h2>More</h2></div>
         <div class="mods">
-          <a class="mod" href="#/facilities"><span class="tile t-rose">${icon('bank')}</span>Facilities<small>Phase 4</small></a>
-          <a class="mod" href="#/loans"><span class="tile t-amber">${icon('trend')}</span>Term loans<small>Phase 4</small></a>
-          <a class="mod" href="#/claims"><span class="tile t-teal">${icon('receipt')}</span>Visits &amp; claims<small>Phase 5</small></a>
+          <a class="mod" href="#/facilities"><span class="tile t-rose">${icon('bank')}</span>Facilities<small>${esc(facSummary(ctx.today))}</small></a>
+          <a class="mod" href="#/loans"><span class="tile t-amber">${icon('trend')}</span>Term loans<small>${esc(loanSummary())}</small></a>
+          <a class="mod" href="#/claims"><span class="tile t-teal">${icon('receipt')}</span>Visits &amp; claims<small>TE-01 claims</small></a>
         </div>
       </div>
+      <div class="card"><div class="set-row"><div class="tile t-violet">${icon('user')}</div><div style="flex:1;min-width:0"><h3>People</h3><p>${people.length ? `${people.length === 1 ? '1 person' : people.length + ' people'}: your team, management and auditors.` : 'Add your team, management and auditors once; they are used in Work allocation and Discussion points.'}</p></div></div>
+        <div class="acts"><button type="button" class="btn" data-act="people">${icon('team')}Manage people</button></div></div>
       ${syncCard(ctx)}
       ${reminderCard(ctx)}
       ${installCard()}
       <div class="card"><div class="set-row"><div class="tile t-violet">${icon('download')}</div><div><h3>Backup</h3><p>Save a copy of everything to a file, or bring a copy back.</p></div></div>
         <div class="acts"><button type="button" class="btn" data-act="export">${icon('download')}Save a backup</button><label class="btn">${icon('upload')}Restore from file<input type="file" id="imp" accept="application/json,.json" class="vh"></label></div></div>
-      <p class="hint" style="margin:4px 2px 0">Star Desk ${esc(CONFIG.version)} · Phase 1${store.getMeta('lastSyncAt') ? ` · last synced ${esc(ago(store.getMeta('lastSyncAt')))}` : ''} <span class="hide-phone">· Press <span class="kbd">N</span> anywhere to add a task</span></p>
+      <p class="hint" style="margin:4px 2px 0">Star Desk ${esc(CONFIG.version)}${store.getMeta('lastSyncAt') ? ` · last synced ${esc(ago(store.getMeta('lastSyncAt')))}` : ''} <span class="hide-phone">· Press <span class="kbd">N</span> anywhere to add a task</span></p>
     </div>
   </div>`;
 }
@@ -91,6 +109,7 @@ export function mount(el, ctx) {
 }
 
 export const actions = {
+  people() { openPeopleManager(); },
   authMode() { st.mode = st.mode === 'signin' ? 'signup' : 'signin'; return true; },
   async syncNow() { await sync.syncNow(); toast(sync.getState().status === 'synced' ? 'Everything is up to date' : 'Could not sync right now'); },
   async signOut() { await sync.signOut(); toast('Signed out. Your tasks stay on this device.'); },

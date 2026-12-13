@@ -7,48 +7,63 @@ import { esc, icon, STAR, toast, isSheetOpen, closeSheet } from './ui.js';
 import { initSwipe, isDragging } from './swipe.js';
 import { toggleTask } from './actions.js';
 import { openTaskSheet, openSnoozeSheet } from './sheets.js';
-import { todayYmd } from './dates.js';
+import { todayYmd, fmtTime } from './dates.js';
 import { isOverdue } from './tasks.js';
 import { syncInfo } from './components.js';
 import * as Today from './views/today.js';
 import * as Tasks from './views/tasks.js';
 import * as More from './views/more.js';
-import * as Soon from './views/soon.js';
+import * as Team from './views/team.js';
+import * as Calendar from './views/calendar.js';
+import * as Points from './views/points.js';
+import * as Facilities from './views/facilities.js';
+import * as Loans from './views/loans.js';
+import * as Claims from './views/claims.js';
 
 const ROUTES = {
   today: { view: Today, label: 'Today', icon: 'home' },
   tasks: { view: Tasks, label: 'My tasks', icon: 'tasks' },
-  team: { view: Soon, label: 'Work allocation', short: 'Team', icon: 'team', soon: true },
-  calendar: { view: Soon, label: 'Calendar', icon: 'calendar', soon: true },
-  points: { view: Soon, label: 'Discussion points', short: 'Points', icon: 'chat', soon: true },
-  facilities: { view: Soon, label: 'Facilities', icon: 'bank', soon: true, group: 'FINANCE' },
-  loans: { view: Soon, label: 'Term loans', icon: 'trend', soon: true },
-  claims: { view: Soon, label: 'Visits & claims', icon: 'receipt', soon: true, group: 'TRAVEL' },
+  team: { view: Team, label: 'Work allocation', short: 'Team', icon: 'team' },
+  calendar: { view: Calendar, label: 'Calendar', icon: 'calendar' },
+  points: { view: Points, label: 'Discussion points', short: 'Points', icon: 'chat' },
+  facilities: { view: Facilities, label: 'Facilities', icon: 'bank', group: 'FINANCE' },
+  loans: { view: Loans, label: 'Term loans', icon: 'trend' },
+  claims: { view: Claims, label: 'Visits & claims', icon: 'receipt', group: 'TRAVEL' },
   more: { view: More, label: 'Settings', short: 'More', icon: 'grid' }
 };
 const SIDE = ['today', 'tasks', 'team', 'calendar', 'points', 'facilities', 'loans', 'claims'];
 const BOTTOM = ['today', 'tasks', 'team', 'calendar', 'points', 'more'];
 
 let route = 'today';
+let params = [];
 let pendingRender = false;
 const viewEl = document.getElementById('view');
+const WIDE = window.matchMedia('(min-width: 900px)');
 
-const ctx = () => ({ today: todayYmd(), sync: sync.getState(), route, info: ROUTES[route], render });
+const ctx = () => ({ today: todayYmd(), sync: sync.getState(), route, params, wide: WIDE.matches, info: ROUTES[route], render });
 
-function taskBadge() {
+function badges() {
   const today = todayYmd();
   const ts = store.list('task');
-  return { open: ts.filter(t => !t.done && t.due_date && t.due_date <= today).length, overdue: ts.filter(t => isOverdue(t, today)).length };
+  return {
+    open: ts.filter(t => !t.done && t.due_date && t.due_date <= today).length,
+    overdue: ts.filter(t => isOverdue(t, today)).length,
+    workLate: store.list('work').filter(w => Team.isLate(w, today)).length,
+    points: Points.openPoints().length,
+    renewals: Facilities.renewalsDue(today).length
+  };
 }
 
 function sideHTML() {
-  const b = taskBadge();
+  const b = badges();
   const s = syncInfo(sync.getState());
   const item = k => {
     const R = ROUTES[k];
     let extra = '';
     if (k === 'tasks' && b.open) extra = `<span class="cnt${b.overdue ? ' red' : ''}">${b.open}</span>`;
-    if (R.soon) extra = '<span class="soon">Soon</span>';
+    if (k === 'team' && b.workLate) extra = `<span class="cnt red" title="Overdue work">${b.workLate}</span>`;
+    if (k === 'points' && b.points) extra = `<span class="cnt">${b.points}</span>`;
+    if (k === 'facilities' && b.renewals) extra = `<span class="cnt red" title="Renewals due">${b.renewals}</span>`;
     return `${R.group ? `<div class="sgroup">${R.group}</div>` : ''}<a class="snav" href="#/${k}" ${route === k ? 'aria-current="page"' : ''}>${icon(R.icon)}<span class="lbl">${esc(R.label)}</span>${extra}</a>`;
   };
   return `<a class="brand" href="#/today">${STAR}<b>Star Desk</b></a>
@@ -59,11 +74,12 @@ function sideHTML() {
 }
 
 function bnavHTML() {
-  const b = taskBadge();
+  const b = badges();
   const active = ['facilities', 'loans', 'claims'].includes(route) ? 'more' : route;
   return BOTTOM.map(k => {
     const R = ROUTES[k];
-    const badge = k === 'tasks' && b.overdue ? `<span class="badge">${b.overdue}</span>` : '';
+    const n = { tasks: b.overdue, team: b.workLate, more: b.renewals }[k];
+    const badge = n ? `<span class="badge">${n}</span>` : '';
     return `<a href="#/${k}" ${active === k ? 'aria-current="page"' : ''}><span class="pi">${icon(R.icon)}${badge}</span>${esc(R.short || R.label)}</a>`;
   }).join('');
 }
@@ -92,26 +108,44 @@ function render(scrollTop = false) {
   if (scrollTop) window.scrollTo(0, 0);
 }
 
+// Opens whatever a reminder points at: a task's details, or an event in the calendar.
+function openRecord(id) {
+  const r = store.get(id);
+  if (!r) return;
+  if (r.kind === 'event') {
+    Calendar.showDay(r.date);
+    history.replaceState(null, '', '#/calendar');
+    route = 'calendar'; params = [];
+    render(true);
+    Calendar.openEventSheet(id);
+    return;
+  }
+  openTaskSheet(id);
+}
+
 function onRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   if (parts[0] === 'act' && parts[2]) {
     history.replaceState(null, '', '#/today');
-    route = 'today';
+    route = 'today'; params = [];
     render(true);
-    if (reminders.handleAction(parts[1], parts[2]) === 'open') openTaskSheet(parts[2]);
+    if (reminders.handleAction(parts[1], parts[2]) === 'open') openRecord(parts[2]);
     return;
   }
   if (parts[0] === 'tasks' && parts[1] === 'new') {
     history.replaceState(null, '', '#/tasks');
-    route = 'tasks';
+    route = 'tasks'; params = [];
     render(true);
     openTaskSheet(null);
     return;
   }
   const next = ROUTES[parts[0]] ? parts[0] : 'today';
+  const nextParams = ROUTES[parts[0]] ? parts.slice(1).filter(Boolean) : [];
   if (isSheetOpen()) closeSheet({ fromHistory: true });
-  const changed = next !== route;
+  const changed = next !== route || nextParams.join('/') !== params.join('/');
+  if (next !== route) ROUTES[route]?.view?.leave?.();
   route = next;
+  params = nextParams;
   render(changed);
 }
 
@@ -198,7 +232,7 @@ if ('serviceWorker' in navigator) {
   });
   navigator.serviceWorker.addEventListener('message', e => {
     const d = e.data || {};
-    if (d.type === 'notif' && d.id && reminders.handleAction(d.action, d.id) === 'open') openTaskSheet(d.id);
+    if (d.type === 'notif' && d.id && reminders.handleAction(d.action, d.id) === 'open') openRecord(d.id);
   });
 }
 
@@ -207,6 +241,7 @@ store.load();
 seedIfNeeded();
 store.subscribe(() => render());
 sync.onChange(() => render());
+WIDE.addEventListener('change', () => render());
 window.addEventListener('hashchange', onRoute);
 window.addEventListener('pagehide', () => store.flush());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); else render(); });
@@ -220,8 +255,14 @@ setInterval(() => {
 }, 10000);
 onRoute();
 sync.init();
-reminders.start(t => toast(`Reminder: ${t.title}`, {
-  actions: [{ label: 'Done', fn: () => toggleTask(t.id) }, { label: 'Later', fn: () => openSnoozeSheet(t.id) }],
-  duration: 12000
-}));
+reminders.start(t => {
+  if (t.kind === 'event') {
+    toast(`${t.time ? fmtTime(t.time) + ' · ' : ''}${t.title}`, { actions: [{ label: 'Open', fn: () => openRecord(t.id) }], duration: 12000 });
+    return;
+  }
+  toast(`Reminder: ${t.title}`, {
+    actions: [{ label: 'Done', fn: () => toggleTask(t.id) }, { label: 'Later', fn: () => openSnoozeSheet(t.id) }],
+    duration: 12000
+  });
+});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

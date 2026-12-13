@@ -35,7 +35,7 @@ export function start(handler) {
 function check() {
   const now = Date.now();
   let changed = false;
-  for (const t of store.list('task')) {
+  for (const t of [...store.list('task'), ...store.list('event')]) {
     if (t.done || !t.remind_at) continue;
     const at = Date.parse(t.remind_at);
     if (!(at <= now) || at < now - 86400000) continue;
@@ -48,14 +48,18 @@ function check() {
 }
 
 async function show(t) {
-  const body = [t.due_time ? fmtTime(t.due_time) : '', t.category || '', (t.notes || '').split('\n')[0]].filter(Boolean).join(' · ') || 'Star Desk reminder';
+  const isEvent = t.kind === 'event';
+  const body = (isEvent
+    ? [t.time ? fmtTime(t.time) : 'Today', t.place || '', (t.notes || '').split('\n')[0]]
+    : [t.due_time ? fmtTime(t.due_time) : '', t.category || '', (t.notes || '').split('\n')[0]]
+  ).filter(Boolean).join(' · ') || 'Star Desk reminder';
   if (permission() === 'granted') {
     try {
       const reg = navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null;
       if (reg) {
         await reg.showNotification(t.title, {
           body, tag: t.id, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', data: { id: t.id },
-          actions: [{ action: 'done', title: 'Done' }, { action: 'later', title: 'In 1 hour' }]
+          actions: isEvent ? [] : [{ action: 'done', title: 'Done' }, { action: 'later', title: 'In 1 hour' }]
         });
       } else new Notification(t.title, { body, tag: t.id, icon: 'icons/icon-192.png' });
     } catch (e) { console.warn('Could not show reminder', e); }
@@ -77,6 +81,7 @@ export async function testReminder() {
 export function handleAction(action, id) {
   const t = store.get(id);
   if (!t) return null;
+  if (t.kind !== 'task') return 'open';
   if (action === 'done') { if (!t.done) setDone(id, true); toast(`Marked as done · ${t.title}`); return null; }
   if (action === 'later') { snooze(id, new Date(Date.now() + 3600000)); toast('Reminder moved to 1 hour from now'); return null; }
   return 'open';

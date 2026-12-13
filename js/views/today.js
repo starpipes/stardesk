@@ -38,7 +38,9 @@ export function render(ctx) {
   const overdue = all.filter(t => isOverdue(t, today)).sort(byDateTime);
   const sync = syncInfo(ctx.sync);
 
+  const hols = new Map(store.list('holiday').map(h => [h.date, h.name]));
   let sub = `${longDate(today)} · `;
+  if (hols.has(today)) sub += `${hols.get(today)} (holiday) · `;
   sub += openToday ? `${plural(openToday, 'task')} left today` : (todays.length ? 'all done for today' : 'nothing planned today');
   if (overdue.length) sub += ` · ${overdue.length} overdue`;
 
@@ -51,7 +53,8 @@ export function render(ctx) {
     const dots = o ? '<i></i>'.repeat(Math.min(3, o)) : (ts.length ? '<i class="g"></i>' : '');
     const dd = parseYmd(d);
     const we = dd.getDay() === 0 || dd.getDay() === 6;
-    return `<button type="button" class="day${d === today ? ' today' : ''}${we ? ' we' : ''}" data-act="day" data-d="${d}" aria-pressed="${d === sel}" aria-label="${longDate(d)}${d === today ? ', today' : ''}: ${o ? plural(o, 'open task') : 'nothing open'}"><span class="dw">${DOW_S[dd.getDay()]}</span><span class="dn">${dd.getDate()}</span><span class="dots">${dots}</span></button>`;
+    const hol = hols.get(d);
+    return `<button type="button" class="day${d === today ? ' today' : ''}${we ? ' we' : ''}${hol ? ' hol' : ''}" data-act="day" data-d="${d}" aria-pressed="${d === sel}" ${hol ? `title="${esc(hol)}"` : ''} aria-label="${longDate(d)}${d === today ? ', today' : ''}${hol ? `, ${esc(hol)}` : ''}: ${o ? plural(o, 'open task') : 'nothing open'}"><span class="dw">${DOW_S[dd.getDay()]}</span><span class="dn">${dd.getDate()}</span><span class="dots">${dots}</span></button>`;
   }).join('');
 
   // the selected day's plan, with a "now" line today

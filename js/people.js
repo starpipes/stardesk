@@ -1,0 +1,113 @@
+// People: your team (work allocation), management and auditors (discussion points).
+// Record: { kind:'person', name, group, role, color }
+import * as store from './store.js';
+import { esc, icon, toast, openSheet, closeSheet } from './ui.js';
+
+export const GROUPS = { team: 'Team', management: 'Management', auditors: 'Auditors', other: 'Others' };
+export const GROUP_ORDER = ['management', 'auditors', 'team', 'other'];
+// [background, text] pairs, picked in turn for new people
+export const PALETTE = [
+  ['#E2F3F1', '#086C62'], ['#EEEAFB', '#5B3FC4'], ['#FBF0DF', '#9A5800'], ['#FBE7EE', '#B42350'],
+  ['#E6EEF9', '#0155AE'], ['#E3F5EC', '#12805C'], ['#FDE8E7', '#B42318'], ['#EEF2F7', '#3D4757']
+];
+
+const plainName = name => String(name || '').replace(/^(mr|mrs|ms|dr|ca|cma|shri|smt)\.?\s+/i, '').trim();
+// "Mr. Thomas Mathew" → "Thomas"
+export const firstName = name => plainName(name).split(/\s+/)[0] || String(name || '');
+
+export function initials(name) {
+  const w = plainName(name).split(/\s+/).filter(Boolean);
+  if (!w.length) return '?';
+  if (w.length === 1) return w[0].slice(0, 2).toUpperCase();
+  return (w[0][0] + w[w.length - 1][0]).toUpperCase();
+}
+export const colorOf = p => PALETTE[(p && Number.isInteger(p.color) ? p.color : 7) % PALETTE.length];
+export function avatar(p, cls = '') {
+  const [bg, fg] = colorOf(p);
+  return `<span class="pav ${cls}" style="background:${bg};color:${fg}" aria-hidden="true">${esc(p ? initials(p.name) : '?')}</span>`;
+}
+export const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
+export const listPeople = group => store.list('person').filter(p => !group || p.group === group).sort(byName);
+export const person = id => (id ? store.get(id) : null);
+export const personName = id => (person(id) || {}).name || 'Someone';
+
+// <option>s for a person picker: the given group first, then everyone else.
+export function personOptions(selected, firstGroup = 'team') {
+  const all = listPeople();
+  const first = all.filter(p => p.group === firstGroup);
+  const rest = all.filter(p => p.group !== firstGroup);
+  const opt = p => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}${p.role ? ' · ' + esc(p.role) : ''}</option>`;
+  let h = first.map(opt).join('');
+  if (rest.length) h += `<optgroup label="Others">${rest.map(opt).join('')}</optgroup>`;
+  return h;
+}
+
+// Everyone in one list (from Settings), grouped, with add and edit.
+export function openPeopleManager() {
+  const all = listPeople();
+  const back = () => openPeopleManager();
+  const html = `
+  <div class="sh-top"><div><h2>People</h2><div class="sub">${all.length ? `${all.length === 1 ? '1 person' : all.length + ' people'} · used in Work allocation and Discussion points` : 'No one added yet'}</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+  ${GROUP_ORDER.map(g => { const ps = all.filter(p => p.group === g); return ps.length ? `<div class="grp-h" style="margin:14px 2px 8px">${GROUPS[g]} <span class="n">${ps.length}</span></div><div class="plist" style="margin-top:0">${ps.map(p => `<button type="button" class="pcard" data-s="edit" data-id="${p.id}">${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b><small>${esc(p.role || GROUPS[p.group])}</small></span>${icon('pencil')}</button>`).join('')}</div>` : ''; }).join('')}
+  <div class="sh-acts" style="margin-top:16px"><span class="sp"></span><button type="button" class="btn" data-s="close">Close</button><button type="button" class="btn primary" data-s="add">${icon('plus')}Add a person</button></div>`;
+  openSheet(html, {
+    label: 'People',
+    onMount(el) {
+      el.querySelectorAll('[data-s="edit"]').forEach(b => b.addEventListener('click', () => openPersonSheet(b.dataset.id, { onSaved: back, onCancel: back })));
+      el.querySelector('[data-s="add"]').addEventListener('click', () => openPersonSheet(null, { group: 'team', onSaved: back, onCancel: back }));
+    }
+  });
+}
+
+// onSaved / onCancel let another sheet open this one and then take over again.
+export function openPersonSheet(id, { group = 'team', onSaved = null, onCancel = null, usage = '' } = {}) {
+  const p = id ? store.get(id) : null;
+  const v = p ? { ...p } : { name: '', role: '', group };
+  const html = `
+  <form class="tf" novalidate>
+    <div class="sh-top" style="margin-bottom:0"><h2>${p ? 'Edit person' : 'Add a person'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+    <label class="fl"><span>Name</span><input class="inp" name="name" id="pf-name" value="${esc(v.name)}" placeholder="e.g. Arun Kumar" autocomplete="off"></label>
+    <label class="fl"><span>Role or designation</span><input class="inp" name="role" value="${esc(v.role || '')}" placeholder="e.g. Accountant, MD, Statutory auditor" autocomplete="off"></label>
+    <div class="fl"><span id="pf-gl">Group</span><div class="segc" role="radiogroup" aria-labelledby="pf-gl">${['team', 'management', 'auditors', 'other'].map(k => `<label><input type="radio" name="group" value="${k}" ${v.group === k ? 'checked' : ''}><span>${GROUPS[k]}</span></label>`).join('')}</div></div>
+    ${usage ? `<div class="note">${icon('info')}<span>${esc(usage)}</span></div>` : ''}
+    <p class="ferr" data-s="err" role="alert" hidden></p>
+    <div class="sh-acts">
+      ${p ? `<button type="button" class="btn danger" data-s="delete">${icon('trash')}Remove</button>` : ''}
+      <span class="sp"></span>
+      <button type="button" class="btn" data-s="${onCancel ? 'back' : 'close'}">${onCancel ? 'Back' : 'Cancel'}</button>
+      <button type="submit" class="btn primary">${p ? 'Save' : 'Add person'}</button>
+    </div>
+  </form>`;
+  openSheet(html, {
+    label: p ? 'Edit person' : 'Add a person',
+    focus: p ? null : '#pf-name',
+    onMount(el) {
+      const form = el.querySelector('form');
+      const err = el.querySelector('[data-s="err"]');
+      const back = el.querySelector('[data-s="back"]');
+      if (back) back.addEventListener('click', () => onCancel());
+      const del = el.querySelector('[data-s="delete"]');
+      if (del) del.addEventListener('click', () => {
+        const snap = store.snapshot(p.id);
+        store.remove(p.id);
+        closeSheet();
+        toast(`${p.name} removed`, { actionLabel: 'Undo', action: () => store.restore(snap) });
+      });
+      form.addEventListener('submit', e => {
+        e.preventDefault();
+        const name = form.elements.name.value.trim();
+        if (!name) { err.textContent = 'Please type a name.'; err.hidden = false; form.elements.name.focus(); return; }
+        const fields = { name, role: form.elements.role.value.trim(), group: (form.querySelector('[name="group"]:checked') || {}).value || 'team' };
+        let rec;
+        if (p) { rec = store.update(p.id, fields); toast('Saved'); }
+        else {
+          const used = store.list('person').length;
+          rec = store.create('person', { ...fields, color: used % (PALETTE.length - 1) });
+          toast(`${name} added`);
+        }
+        // handing over to another sheet: replace this one rather than closing, so history stays right
+        if (onSaved) onSaved(rec); else closeSheet();
+      });
+    }
+  });
+}

@@ -36,6 +36,17 @@ export function fmtDate(s) {
   const out = `${DOW_S[d.getDay()]}, ${d.getDate()} ${MON_S[d.getMonth()]}`;
   return d.getFullYear() === new Date().getFullYear() ? out : `${out} ${d.getFullYear()}`;
 }
+// "14 Dec", or "14 Dec 2027" outside this year
+export function dm(s) {
+  if (!s) return '';
+  const d = parseYmd(s);
+  const out = `${d.getDate()} ${MON_S[d.getMonth()]}`;
+  return d.getFullYear() === new Date().getFullYear() ? out : `${out} ${d.getFullYear()}`;
+}
+// "14 Dec 2026" always with the year
+export const dmy = s => { if (!s) return ''; const d = parseYmd(s); return `${d.getDate()} ${MON_S[d.getMonth()]} ${d.getFullYear()}`; };
+// "14-12-2026", as on Indian forms
+export const dmyNum = s => (s ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : '');
 export function longDate(s) { const d = parseYmd(s); return `${DOW_L[d.getDay()]}, ${d.getDate()} ${MON_L[d.getMonth()]}`; }
 export function relDay(s) {
   const n = diffDays(todayYmd(), s);

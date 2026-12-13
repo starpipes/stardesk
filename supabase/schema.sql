@@ -95,3 +95,24 @@ grant select, insert, update on public.records to authenticated;
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
 grant all on public.records, public.push_subscriptions, public.reminder_log to service_role;
 grant execute on function public.due_reminders() to service_role;
+
+-- 7. Sanction letters and other documents (Facilities and Term loans).
+--    A private folder of files: each file sits under your own user id, up to 20 MB,
+--    and only you can open, add or remove your files.
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('docs', 'docs', false, 20971520)
+on conflict (id) do update set public = false, file_size_limit = 20971520;
+
+drop policy if exists docs_select_own on storage.objects;
+drop policy if exists docs_insert_own on storage.objects;
+drop policy if exists docs_update_own on storage.objects;
+drop policy if exists docs_delete_own on storage.objects;
+create policy docs_select_own on storage.objects for select to authenticated
+  using (bucket_id = 'docs' and (storage.foldername(name))[1] = (select auth.uid()::text));
+create policy docs_insert_own on storage.objects for insert to authenticated
+  with check (bucket_id = 'docs' and (storage.foldername(name))[1] = (select auth.uid()::text));
+create policy docs_update_own on storage.objects for update to authenticated
+  using (bucket_id = 'docs' and (storage.foldername(name))[1] = (select auth.uid()::text))
+  with check (bucket_id = 'docs' and (storage.foldername(name))[1] = (select auth.uid()::text));
+create policy docs_delete_own on storage.objects for delete to authenticated
+  using (bucket_id = 'docs' and (storage.foldername(name))[1] = (select auth.uid()::text));
