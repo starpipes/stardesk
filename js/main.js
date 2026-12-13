@@ -1,0 +1,227 @@
+// Star Desk: app start-up, menus and screen switching.
+import * as store from './store.js';
+import * as sync from './sync.js';
+import * as reminders from './reminders.js';
+import { CONFIG } from './config.js';
+import { esc, icon, STAR, toast, isSheetOpen, closeSheet } from './ui.js';
+import { initSwipe, isDragging } from './swipe.js';
+import { toggleTask } from './actions.js';
+import { openTaskSheet, openSnoozeSheet } from './sheets.js';
+import { todayYmd } from './dates.js';
+import { isOverdue } from './tasks.js';
+import { syncInfo } from './components.js';
+import * as Today from './views/today.js';
+import * as Tasks from './views/tasks.js';
+import * as More from './views/more.js';
+import * as Soon from './views/soon.js';
+
+const ROUTES = {
+  today: { view: Today, label: 'Today', icon: 'home' },
+  tasks: { view: Tasks, label: 'My tasks', icon: 'tasks' },
+  team: { view: Soon, label: 'Work allocation', short: 'Team', icon: 'team', soon: true },
+  calendar: { view: Soon, label: 'Calendar', icon: 'calendar', soon: true },
+  points: { view: Soon, label: 'Discussion points', short: 'Points', icon: 'chat', soon: true },
+  facilities: { view: Soon, label: 'Facilities', icon: 'bank', soon: true, group: 'FINANCE' },
+  loans: { view: Soon, label: 'Term loans', icon: 'trend', soon: true },
+  claims: { view: Soon, label: 'Visits & claims', icon: 'receipt', soon: true, group: 'TRAVEL' },
+  more: { view: More, label: 'Settings', short: 'More', icon: 'grid' }
+};
+const SIDE = ['today', 'tasks', 'team', 'calendar', 'points', 'facilities', 'loans', 'claims'];
+const BOTTOM = ['today', 'tasks', 'team', 'calendar', 'points', 'more'];
+
+let route = 'today';
+let pendingRender = false;
+const viewEl = document.getElementById('view');
+
+const ctx = () => ({ today: todayYmd(), sync: sync.getState(), route, info: ROUTES[route], render });
+
+function taskBadge() {
+  const today = todayYmd();
+  const ts = store.list('task');
+  return { open: ts.filter(t => !t.done && t.due_date && t.due_date <= today).length, overdue: ts.filter(t => isOverdue(t, today)).length };
+}
+
+function sideHTML() {
+  const b = taskBadge();
+  const s = syncInfo(sync.getState());
+  const item = k => {
+    const R = ROUTES[k];
+    let extra = '';
+    if (k === 'tasks' && b.open) extra = `<span class="cnt${b.overdue ? ' red' : ''}">${b.open}</span>`;
+    if (R.soon) extra = '<span class="soon">Soon</span>';
+    return `${R.group ? `<div class="sgroup">${R.group}</div>` : ''}<a class="snav" href="#/${k}" ${route === k ? 'aria-current="page"' : ''}>${icon(R.icon)}<span class="lbl">${esc(R.label)}</span>${extra}</a>`;
+  };
+  return `<a class="brand" href="#/today">${STAR}<b>Star Desk</b></a>
+    <nav aria-label="Sections" style="display:flex;flex-direction:column;gap:2px">${SIDE.map(item).join('')}</nav>
+    <div class="grow"></div>
+    <a class="snav" href="#/more" ${route === 'more' ? 'aria-current="page"' : ''}>${icon('settings')}<span class="lbl">Settings</span></a>
+    <a class="me" href="#/more" aria-label="Settings: ${esc(s.label)}"><span class="av">${esc(CONFIG.userName.charAt(0))}</span><span class="who"><b>${esc(CONFIG.userName)}</b><small><span class="dot ${s.tone}"></span>${esc(s.label)}</small></span></a>`;
+}
+
+function bnavHTML() {
+  const b = taskBadge();
+  const active = ['facilities', 'loans', 'claims'].includes(route) ? 'more' : route;
+  return BOTTOM.map(k => {
+    const R = ROUTES[k];
+    const badge = k === 'tasks' && b.overdue ? `<span class="badge">${b.overdue}</span>` : '';
+    return `<a href="#/${k}" ${active === k ? 'aria-current="page"' : ''}><span class="pi">${icon(R.icon)}${badge}</span>${esc(R.short || R.label)}</a>`;
+  }).join('');
+}
+
+function render(scrollTop = false) {
+  if (isDragging()) { pendingRender = true; return; }
+  pendingRender = false;
+  const R = ROUTES[route];
+  document.getElementById('side').innerHTML = sideHTML();
+  document.getElementById('bnav').innerHTML = bnavHTML();
+  // keep focus, caret and typed values across the redraw
+  const a = document.activeElement;
+  const fid = a && viewEl.contains(a) && a.id ? a.id : null;
+  let s0 = null, s1 = null;
+  try { if (fid) { s0 = a.selectionStart; s1 = a.selectionEnd; } } catch { /* not a text field */ }
+  const kept = {};
+  viewEl.querySelectorAll('[data-keep]').forEach(i => { if (i.id) kept[i.id] = i.value; });
+  viewEl.innerHTML = R.view.render(ctx());
+  for (const [id, v] of Object.entries(kept)) { const i = document.getElementById(id); if (i) i.value = v; }
+  if (fid) {
+    const el = document.getElementById(fid);
+    if (el) { el.focus({ preventScroll: true }); try { if (s0 != null) el.setSelectionRange(s0, s1); } catch { /* ignore */ } }
+  }
+  if (R.view.mount) R.view.mount(viewEl, ctx());
+  document.title = route === 'today' ? 'Star Desk' : `${R.label} · Star Desk`;
+  if (scrollTop) window.scrollTo(0, 0);
+}
+
+function onRoute() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  if (parts[0] === 'act' && parts[2]) {
+    history.replaceState(null, '', '#/today');
+    route = 'today';
+    render(true);
+    if (reminders.handleAction(parts[1], parts[2]) === 'open') openTaskSheet(parts[2]);
+    return;
+  }
+  if (parts[0] === 'tasks' && parts[1] === 'new') {
+    history.replaceState(null, '', '#/tasks');
+    route = 'tasks';
+    render(true);
+    openTaskSheet(null);
+    return;
+  }
+  const next = ROUTES[parts[0]] ? parts[0] : 'today';
+  if (isSheetOpen()) closeSheet({ fromHistory: true });
+  const changed = next !== route;
+  route = next;
+  render(changed);
+}
+
+// ---------- events ----------
+const GLOBAL = {
+  toggle: el => toggleTask(el.dataset.id),
+  edit: el => openTaskSheet(el.dataset.id),
+  snooze: el => openSnoozeSheet(el.dataset.id),
+  newTask: () => openTaskSheet(null, { due_date: route === 'today' ? Today.selectedDay() : todayYmd() })
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || !el.closest('#view, #side, #bnav')) return;
+  const act = el.dataset.act;
+  const v = ROUTES[route].view;
+  const fn = (v.actions && v.actions[act]) || GLOBAL[act];
+  if (!fn) return;
+  const res = fn(el, e, ctx());
+  if (res === true) render();
+});
+document.addEventListener('input', e => { if (viewEl.contains(e.target)) ROUTES[route].view.onInput?.(e, ctx()); });
+document.addEventListener('change', e => { if (viewEl.contains(e.target)) ROUTES[route].view.onChange?.(e, ctx()); });
+document.addEventListener('submit', e => {
+  if (!viewEl.contains(e.target)) return;
+  e.preventDefault();
+  ROUTES[route].view.onSubmit?.(e, ctx());
+});
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || isSheetOpen()) return;
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
+  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); GLOBAL.newTask(); }
+  if (e.key === '/') {
+    const box = document.getElementById('qa-in') || document.getElementById('tk-q');
+    if (box) { e.preventDefault(); box.focus(); }
+  }
+});
+
+initSwipe({
+  right: id => toggleTask(id),
+  left: id => openSnoozeSheet(id),
+  onEnd: () => { if (pendingRender) render(); }
+});
+
+// ---------- first run: three sample tasks that teach the gestures ----------
+function seedIfNeeded() {
+  if (store.getMeta('seeded')) return;
+  store.setMeta('seeded', true);
+  if (store.list('task').length) return;
+  const t = todayYmd();
+  const old = '2000-01-01T00:00:00.000Z';
+  [
+    ['5d1e0c1a-0001-4a5a-9a00-5ad15c000001', 'Swipe me right to finish', 'A sample task. On the laptop, click the circle instead.'],
+    ['5d1e0c1a-0001-4a5a-9a00-5ad15c000002', 'Swipe me left to be reminded later', 'Pick a time: the task moves there and reminds you.'],
+    ['5d1e0c1a-0001-4a5a-9a00-5ad15c000003', 'Tap me to see the details', 'Each task can have a date, time, reminder, priority, category, repeat and notes.']
+  ].forEach(([id, title, notes]) => store.create('task', { title, notes, due_date: t, due_time: null, priority: null, category: 'Getting started', repeat: 'none', remind: 'none', remind_at: null, done: false }, { id, updated_at: old, dirty: false, silent: true }));
+}
+
+// ---------- installable app ----------
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__sdInstall = e; if (route === 'more') render(); });
+window.addEventListener('appinstalled', () => { window.__sdInstall = null; toast('Star Desk is installed'); render(); });
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', async () => {
+    try {
+      const hadController = !!navigator.serviceWorker.controller;
+      const reg = await navigator.serviceWorker.register('sw.js');
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || refreshing) return;
+        refreshing = true;
+        store.flush();
+        location.reload();
+      });
+      const offer = w => toast('A new version of Star Desk is ready', { actions: [{ label: 'Update', fn: () => w.postMessage('skipWaiting') }], duration: 20000 });
+      if (reg.waiting && hadController) offer(reg.waiting);
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (w) w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
+      });
+      setInterval(() => reg.update().catch(() => {}), 3600000);
+    } catch (err) { console.warn('Offline support is not available', err); }
+  });
+  navigator.serviceWorker.addEventListener('message', e => {
+    const d = e.data || {};
+    if (d.type === 'notif' && d.id && reminders.handleAction(d.action, d.id) === 'open') openTaskSheet(d.id);
+  });
+}
+
+// ---------- start ----------
+store.load();
+seedIfNeeded();
+store.subscribe(() => render());
+sync.onChange(() => render());
+window.addEventListener('hashchange', onRoute);
+window.addEventListener('pagehide', () => store.flush());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); else render(); });
+let lastMinute = new Date().getMinutes();
+setInterval(() => {
+  const m = new Date().getMinutes();
+  if (m === lastMinute) return;
+  lastMinute = m;
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  if (!isSheetOpen() && !/INPUT|TEXTAREA|SELECT/.test(tag)) render();
+}, 10000);
+onRoute();
+sync.init();
+reminders.start(t => toast(`Reminder: ${t.title}`, {
+  actions: [{ label: 'Done', fn: () => toggleTask(t.id) }, { label: 'Later', fn: () => openSnoozeSheet(t.id) }],
+  duration: 12000
+}));
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
