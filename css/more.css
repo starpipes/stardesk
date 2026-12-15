@@ -38,6 +38,7 @@ body.gated .app{display:none}
 .g-link{align-self:center;margin-top:6px;min-height:44px;border:0;background:transparent;color:var(--ort);font-size:13px;font-weight:700;padding:0 8px}
 .g-link:hover{text-decoration:underline}
 @media (min-width:900px){
+  .gate{flex-wrap:nowrap}
   .g-brand{display:flex;flex:999 1 560px;min-width:0;position:relative;overflow:hidden;background:var(--or);color:var(--onor);padding:48px 64px 56px;flex-direction:column;min-height:100vh;min-height:100dvh}
   .g-big{position:absolute;right:-120px;top:40px;width:640px;height:640px;opacity:.12;pointer-events:none}
   .g-big polygon{stroke-width:1.2}
@@ -49,7 +50,8 @@ body.gated .app{display:none}
   .g-word{margin-top:10px;font-family:var(--head);font-size:clamp(110px,11vw,176px);line-height:.86;letter-spacing:.005em}
   .g-pills{list-style:none;margin:32px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
   .g-pills li{height:36px;padding:0 14px;border-radius:99px;border:1.5px solid var(--onor);display:inline-flex;align-items:center;font-size:12px;font-weight:800;letter-spacing:.12em}
-  .g-side{padding:48px 56px;justify-content:center}
+  .g-side{flex:1 1 480px;padding:48px clamp(32px,4vw,56px);justify-content:center}
+  .g-brand{padding-left:clamp(40px,5vw,64px);padding-right:clamp(40px,5vw,64px)}
   .g-ghost,.g-top{display:none}
   .g-body{flex:0 0 auto;align-items:center}
   .g-in{margin-top:0}
