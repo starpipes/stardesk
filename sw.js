@@ -1,6 +1,6 @@
 // Star Desk service worker: lets the app open offline, and shows reminders.
 // Change VERSION whenever any app file changes, so devices pick up the update.
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const CACHE = `stardesk-${VERSION}`;
 const RUNTIME = 'stardesk-runtime';
 const SHELL = [
