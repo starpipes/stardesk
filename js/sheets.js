@@ -31,7 +31,7 @@ export function openTaskSheet(id, defaults = {}) {
       <label class="fl"><span>Reminder</span><select class="inp" name="remind"></select></label>
     </div>
     <label class="fl" data-s="custom" ${v.remind === 'custom' ? '' : 'hidden'}><span>Remind me at</span><input class="inp" type="datetime-local" name="remind_custom" value="${v.remind_at ? toLocalInput(new Date(v.remind_at)) : ''}"></label>
-    <div class="fl"><span id="tf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="tf-pl">${[['', 'None'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']].map(([k, l]) => `<label><input type="radio" name="priority" value="${k}" ${(v.priority || '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+    <div class="fl"><span id="tf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="tf-pl">${[['high', 'High'], ['', 'Normal']].map(([k, l]) => `<label><input type="radio" name="priority" value="${k}" ${(v.priority === 'high' ? 'high' : '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
     <div class="grid2">
       <label class="fl"><span>Category</span><input class="inp" name="category" list="tf-cats" value="${esc(v.category || '')}" placeholder="e.g. Banking" autocomplete="off"><datalist id="tf-cats">${cats.map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist></label>
       <label class="fl"><span>Repeat</span><select class="inp" name="repeat">${Object.entries(REPEAT).map(([k, l]) => `<option value="${k}" ${(v.repeat || 'none') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>

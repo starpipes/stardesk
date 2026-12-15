@@ -9,6 +9,7 @@ import { pageHead, syncInfo } from '../components.js';
 import { listPeople, openPeopleManager } from '../people.js';
 import { fmtShort } from '../money.js';
 import { renewalsDue } from './facilities.js';
+import * as Theme from '../theme.js';
 
 const st = { mode: 'signin', busy: false, pushOn: null };
 const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -79,20 +80,23 @@ function loanSummary() {
 export function render(ctx) {
   const info = syncInfo(ctx.sync);
   const people = listPeople();
+  const mode = Theme.choice();
   return `
-  ${pageHead({ title: 'Settings', sub: 'Sync, reminders, install and backup' })}
+  ${pageHead({ title: ctx.wide ? 'Settings' : 'More', sub: ctx.wide ? 'Look, sync, reminders, install and backup' : 'More screens and settings' })}
   <div class="page">
     <div class="set">
-      <div class="card prof"><span class="av">${esc(CONFIG.userName.charAt(0))}</span><div style="min-width:0"><b>${esc(CONFIG.userName)}</b><small>${esc(CONFIG.userTitle)} · Star Pipes and Fittings</small><span class="status-line" style="margin-top:4px"><span class="dot ${info.tone}"></span>${esc(info.label)}</span></div></div>
-      <div class="hide-desk">
-        <div class="sh" style="margin:6px 2px 10px"><h2>More</h2></div>
+      <div class="card prof wide"><span class="me-av" aria-hidden="true">${esc(CONFIG.userName.charAt(0))}</span><div style="min-width:0"><b>${esc(CONFIG.userName)}</b><small>${esc(CONFIG.userTitle)} · Star Pipes and Fittings</small><span class="status-line" style="margin-top:4px"><span class="dot ${info.tone}"></span>${esc(info.label)}</span></div></div>
+      <div class="hide-desk wide">
         <div class="mods">
+          <a class="mod" href="#/calendar"><span class="tile t-green">${icon('calendar')}</span>Calendar<small>Holidays, events, due dates</small></a>
           <a class="mod" href="#/facilities"><span class="tile t-rose">${icon('bank')}</span>Facilities<small>${esc(facSummary(ctx.today))}</small></a>
           <a class="mod" href="#/loans"><span class="tile t-amber">${icon('trend')}</span>Term loans<small>${esc(loanSummary())}</small></a>
           <a class="mod" href="#/claims"><span class="tile t-teal">${icon('receipt')}</span>Visits &amp; claims<small>TE-01 claims</small></a>
         </div>
       </div>
-      <div class="card"><div class="set-row"><div class="tile t-violet">${icon('user')}</div><div style="flex:1;min-width:0"><h3>People</h3><p>${people.length ? `${people.length === 1 ? '1 person' : people.length + ' people'}: your team, management and auditors.` : 'Add your team, management and auditors once; they are used in Work allocation and Discussion points.'}</p></div></div>
+      <div class="card"><div class="set-row"><div class="tile t-or">${icon(Theme.current() === 'dark' ? 'moon' : 'sun')}</div><div style="flex:1;min-width:0"><h3>Look</h3><p>Dark or light. The sun and moon button at the top switches too.</p></div></div>
+        <div class="segs" role="group" aria-label="Look" style="margin-top:14px">${[['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match device']].map(([k, l]) => `<button type="button" data-act="look" data-v="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div></div>
+      <div class="card"><div class="set-row"><div class="tile t-violet">${icon('user')}</div><div style="flex:1;min-width:0"><h3>People</h3><p>${people.length ? `${people.length === 1 ? '1 person' : people.length + ' people'}: your team, management and auditors.` : 'Add your team, management and auditors once; they are used in Team work and Points.'}</p></div></div>
         <div class="acts"><button type="button" class="btn" data-act="people">${icon('team')}Manage people</button></div></div>
       ${syncCard(ctx)}
       ${reminderCard(ctx)}
@@ -112,6 +116,7 @@ export function mount(el, ctx) {
 }
 
 export const actions = {
+  look(el) { Theme.set(el.dataset.v); return true; },
   people() { openPeopleManager(); },
   authMode() { st.mode = st.mode === 'signin' ? 'signup' : 'signin'; return true; },
   async syncNow() { await sync.syncNow(); toast(sync.getState().status === 'synced' ? 'Everything is up to date' : 'Could not sync right now'); },

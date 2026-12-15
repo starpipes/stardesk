@@ -2,8 +2,12 @@
 import * as store from './store.js';
 import { addDays, addMonths, combine, diffDays, dowOf, fmtTime, hmOf, relDay, ymd, todayYmd, fmtWhen } from './dates.js';
 
-export const PRIO = { high: 'High', medium: 'Medium', low: 'Low' };
-export const PRIO_RANK = { high: 0, medium: 1, low: 2 };
+// Two levels only: High, or normal (no priority). Older "medium" and "low" count as normal.
+export const PRIO = { high: 'High' };
+export const PRIO_RANK = { high: 0 };
+export const isHigh = t => !!t && t.priority === 'high';
+// Where a task came from: 'team' (a follow-up on team work), or 'mine'.
+export const sourceOf = t => (t && t.link && t.link.kind === 'work' ? 'team' : 'mine');
 export const REPEAT = { none: 'Never', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' };
 
 export function computeRemindAt(t) {

@@ -1,13 +1,16 @@
-// Today: greeting, quick add, week strip, the day's plan, overdue and coming up.
+// Today: greeting, quick add, what's next, the week, the day's list, and what's coming up.
 import * as store from '../store.js';
 import { CONFIG } from '../config.js';
-import { esc, icon, STAR, BGSTAR, toast } from '../ui.js';
-import { todayYmd, addDays, startOfWeek, parseYmd, DOW_S, DOW_L, MON_L, MON_S, longDate, relDay, fmtTime, fmtDate, fmtWhen, greeting, diffDays, hmOf, parseQuick, plural } from '../dates.js';
-import { byTime, byDateTime, isOverdue, computeRemindAt, whenLabel, PRIO } from '../tasks.js';
-import { taskRow, syncInfo, empty } from '../components.js';
+import { esc, icon, toast } from '../ui.js';
+import { todayYmd, addDays, startOfWeek, parseYmd, DOW_S, DOW_L, MON_S, relDay, fmtTime, fmtDate, greeting, diffDays, hmOf, parseQuick, plural } from '../dates.js';
+import { byTime, isOverdue, computeRemindAt, whenLabel, PRIO, sourceOf } from '../tasks.js';
+import { taskRow, pointsRow, empty } from '../components.js';
 import { moveToToday } from '../actions.js';
 import { openTaskSheet } from '../sheets.js';
 import { maybeAsk } from '../reminders.js';
+import { pointDays, namesLabel, openPoints } from '../pointsdata.js';
+import { openWork, isLate } from './team.js';
+import { renewalsBetween } from './facilities.js';
 
 const st = { sel: null, qa: '' };
 
@@ -21,11 +24,9 @@ function describe(text, sel) {
   return `Adds “${p.title}” · ${parts.join(' · ')}`;
 }
 
-function monthLabel(days) {
-  const a = parseYmd(days[0]), b = parseYmd(days[6]);
-  if (a.getMonth() === b.getMonth()) return `${MON_L[a.getMonth()]} ${a.getFullYear()}`;
-  return `${MON_S[a.getMonth()]} – ${MON_S[b.getMonth()]} ${b.getFullYear()}`;
-}
+const shortDay = d => { const x = parseYmd(d); return `${DOW_S[x.getDay()]} ${x.getDate()}`.toUpperCase(); };
+const timedFirst = (a, b) => (a.due_time ? 0 : 1) - (b.due_time ? 0 : 1) || byTime(a, b);
+const pointsHref = d => (d.people.length ? `#/points/${d.people[0]}` : '#/points');
 
 export function render(ctx) {
   const today = ctx.today;
@@ -33,90 +34,142 @@ export function render(ctx) {
   const sel = st.sel;
   const all = store.list('task');
   const todays = all.filter(t => t.due_date === today);
-  const openToday = todays.filter(t => !t.done).length;
-  const doneToday = todays.filter(t => t.done).length;
-  const overdue = all.filter(t => isOverdue(t, today)).sort(byDateTime);
-  const sync = syncInfo(ctx.sync);
-
+  const openToday = todays.filter(t => !t.done);
+  const overdue = all.filter(t => isOverdue(t, today)).sort((a, b) => a.due_date.localeCompare(b.due_date) || byTime(a, b));
+  const pdays = pointDays();
+  const pByDate = new Map(pdays.map(d => [d.date, d]));
+  const pLate = pdays.filter(d => d.date < today);
+  const pToday = pByDate.get(today);
   const hols = new Map(store.list('holiday').map(h => [h.date, h.name]));
-  let sub = `${longDate(today)} · `;
-  if (hols.has(today)) sub += `${hols.get(today)} (holiday) · `;
-  sub += openToday ? `${plural(openToday, 'task')} left today` : (todays.length ? 'all done for today' : 'nothing planned today');
-  if (overdue.length) sub += ` · ${overdue.length} overdue`;
 
-  // week strip
+  // ---- greeting ----
+  const todoCount = openToday.length + (pToday ? 1 : 0);
+  const lateCount = overdue.length + pLate.length;
+  let sub = `${shortDay(today)} ${MON_S[parseYmd(today).getMonth()].toUpperCase()}`;
+  if (hols.has(today)) sub += ` · ${esc(hols.get(today).toUpperCase())}`;
+  sub += ` · ${todoCount ? `${todoCount} TO DO` : (todays.length ? 'ALL DONE' : 'NOTHING PLANNED')}`;
+  if (lateCount) sub += ` · <span class="red">${lateCount} OVERDUE</span>`;
+
+  // ---- next up: the next timed thing today, else the first high one, else the first open one ----
+  const nowHM = hmOf(new Date());
+  const openSorted = openToday.slice().sort(timedFirst);
+  const next = openSorted.find(t => t.due_time && t.due_time >= nowHM) || openSorted.find(t => t.priority === 'high') || openSorted.find(t => !t.due_time) || null;
+  let nextCard = '';
+  if (sel === today && next) {
+    const bits = [];
+    if (next.priority === 'high') bits.push('High');
+    if (sourceOf(next) === 'team') bits.push('Team');
+    if (next.category && sourceOf(next) !== 'team') bits.push(next.category);
+    const [hm, ap] = next.due_time ? fmtTime(next.due_time).split(' ') : ['', ''];
+    nextCard = `<section class="next" aria-label="Next up">
+      <div class="tx"><div class="k">NEXT UP${next.due_time ? ` · ${esc(fmtTime(next.due_time))}` : ''}</div>
+        <button type="button" class="t" data-act="edit" data-id="${next.id}">${esc(next.title)}</button>
+        ${bits.length ? `<div class="m">${esc(bits.join(' · '))}</div>` : ''}</div>
+      ${hm ? `<span class="big" aria-hidden="true">${hm}<small style="font-size:16px;margin-left:4px">${ap}</small></span>` : ''}
+      <div class="nacts"><button type="button" class="nbtn solid" data-act="toggle" data-id="${next.id}">DONE</button><button type="button" class="nbtn" data-act="snooze" data-id="${next.id}">LATER</button></div>
+      <button type="button" class="nchk" data-act="toggle" data-id="${next.id}" aria-label="Mark done: ${esc(next.title)}">${icon('check')}</button>
+    </section>`;
+  } else if (sel === today && !openToday.length && !lateCount) {
+    nextCard = `<section class="next calm" aria-label="Next up"><div class="tx"><div class="k">NEXT UP</div><span class="t">${todays.length ? 'All done for today' : 'Nothing planned'}</span><div class="m">Type in the box above to add something</div></div></section>`;
+  }
+
+  // ---- the week ----
   const ws = startOfWeek(sel);
   const days = [...Array(7)].map((_, i) => addDays(ws, i));
   const week = days.map(d => {
-    const ts = all.filter(t => t.due_date === d);
-    const o = ts.filter(t => !t.done).length;
-    const dots = o ? '<i></i>'.repeat(Math.min(3, o)) : (ts.length ? '<i class="g"></i>' : '');
+    const ts = all.filter(t => t.due_date === d && !t.done).sort(timedFirst);
+    const pd = pByDate.get(d);
+    const dots = [];
+    if (ts.some(t => t.priority === 'high')) dots.push('h');
+    if (ts.some(t => sourceOf(t) === 'team')) dots.push('b');
+    if (pd) dots.push('p');
+    if (ts.some(t => t.priority !== 'high' && sourceOf(t) !== 'team')) dots.push('t');
     const dd = parseYmd(d);
     const we = dd.getDay() === 0 || dd.getDay() === 6;
     const hol = hols.get(d);
-    return `<button type="button" class="day${d === today ? ' today' : ''}${we ? ' we' : ''}${hol ? ' hol' : ''}" data-act="day" data-d="${d}" aria-pressed="${d === sel}" ${hol ? `title="${esc(hol)}"` : ''} aria-label="${longDate(d)}${d === today ? ', today' : ''}${hol ? `, ${esc(hol)}` : ''}: ${o ? plural(o, 'open task') : 'nothing open'}"><span class="dw">${DOW_S[dd.getDay()]}</span><span class="dn">${dd.getDate()}</span><span class="dots">${dots}</span></button>`;
+    const first = hol || (ts[0] ? ts[0].title : (pd ? `Points · ${namesLabel(pd.people)}` : ''));
+    const more = (ts.length + (pd ? 1 : 0)) - (hol ? 0 : 1);
+    const label = first ? `${first}${more > 0 ? ` +${more}` : ''}` : '';
+    const n = ts.length + (pd ? 1 : 0);
+    return `<button type="button" class="day${d === today ? ' today' : ''}${we ? ' we' : ''}${hol ? ' hol' : ''}" data-act="day" data-d="${d}" aria-pressed="${d === sel}" aria-label="${fmtDate(d)}${d === today ? ', today' : ''}${hol ? `, ${esc(hol)}` : ''}: ${n ? plural(n, 'thing') + ' to do' : 'nothing open'}"><span class="dw">${DOW_S[dd.getDay()]}</span><span class="dn">${dd.getDate()}</span><span class="dots">${dots.map(c => `<i class="${c}"></i>`).join('')}</span><span class="dl">${esc(label)}</span></button>`;
   }).join('');
 
-  // the selected day's plan, with a "now" line today
-  const dayTasks = all.filter(t => t.due_date === sel).sort(byTime);
-  const nowHM = hmOf(new Date());
+  // ---- the selected day's list, with a "now" line today ----
+  const dayTasks = all.filter(t => t.due_date === sel).sort(timedFirst);
+  const pd = pByDate.get(sel);
+  const items = dayTasks.map(t => ({ hm: t.due_time || '99:99', html: taskRow(t, { mode: 'plan', today }) }));
+  if (pd) items.push({ hm: pd.remind ? '09:00' : '99:99', html: pointsRow(pd, { names: namesLabel(pd.people), href: pointsHref(pd) }) });
+  items.sort((a, b) => a.hm.localeCompare(b.hm));
   const rows = [];
-  let nowPlaced = sel !== today;
-  const nowLine = () => `<div class="now" aria-hidden="true"><b>${fmtTime(nowHM).replace(/ (AM|PM)$/, '')}</b><i></i><span></span><em>NOW</em></div>`;
-  for (const t of dayTasks) {
-    if (!nowPlaced && t.due_time && t.due_time > nowHM) { rows.push(nowLine()); nowPlaced = true; }
-    rows.push(taskRow(t, { mode: 'plan', today }));
+  let nowPlaced = sel !== today || !items.some(i => i.hm !== '99:99');
+  for (const i of items) {
+    if (!nowPlaced && i.hm > nowHM) { rows.push(`<div class="now" aria-hidden="true"><i></i><b>NOW · ${esc(fmtTime(nowHM))}</b><span></span></div>`); nowPlaced = true; }
+    rows.push(i.html);
   }
-  if (!nowPlaced && dayTasks.some(t => t.due_time)) rows.push(nowLine());
-
   const n = diffDays(today, sel);
-  const planTitle = n === 0 ? 'Today’s plan' : n === 1 ? 'Tomorrow’s plan' : n === -1 ? 'Yesterday' : (n > 1 && n < 7 ? `${DOW_L[parseYmd(sel).getDay()]}’s plan` : `Plan for ${fmtDate(sel)}`);
+  const planTitle = n === 0 ? 'To do today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : (n > 1 && n < 7 ? DOW_L[parseYmd(sel).getDay()] : fmtDate(sel));
   const dTotal = dayTasks.length, dDone = dayTasks.filter(t => t.done).length;
-  const planAside = dTotal ? `${dDone} of ${dTotal} done` : '';
-  const planBody = rows.length ? rows.join('') : (sel === today
+  const planBody = rows.length ? `<div class="box">${rows.join('')}</div>` : `<div style="margin-top:10px">${sel === today
     ? empty('Nothing planned for today', 'Type in the box above, e.g. “Call SBI tomorrow 3pm”.')
-    : empty('Nothing planned', 'Add something for this day.', `<button type="button" class="btn sm" data-act="newForDay">${icon('plus')}Add a task</button>`));
+    : empty('Nothing planned', 'Add something for this day.', `<button type="button" class="btn sm" data-act="newForDay">${icon('plus')}Add a task</button>`)}</div>`;
 
-  const overdueBlock = (sel === today && overdue.length) ? `
+  const overdueBlock = (sel === today && lateCount) ? `
     <section aria-labelledby="od-h">
-      <div class="sh red"><h2 id="od-h">Overdue</h2><button type="button" class="btn ghost sm" data-act="moveAll">Move all to today</button></div>
-      <div class="list">${overdue.map(t => taskRow(t, { mode: 'date', today })).join('')}</div>
+      <div class="sh red"><h2 id="od-h">Overdue · ${lateCount}</h2>${overdue.length ? '<button type="button" class="btn ghost sm" data-act="moveAll">Move all to today</button>' : ''}</div>
+      <div class="box">${overdue.map(t => taskRow(t, { mode: 'date', today })).join('')}${pLate.map(d => pointsRow(d, { names: namesLabel(d.people), href: pointsHref(d), mode: 'date', late: true })).join('')}</div>
     </section>` : '';
 
-  // coming up: the next two weeks
-  const upcoming = all.filter(t => !t.done && t.due_date && t.due_date > today && t.due_date <= addDays(today, 14)).sort(byDateTime).slice(0, 8);
-  const cu = upcoming.length
-    ? `<div class="cu-list">${upcoming.map(t => `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><span class="when">${esc(relDay(t.due_date))}</span><span class="tx"><span class="t" style="display:block">${esc(t.title)}</span><span class="m" style="display:block">${esc(t.due_time ? fmtTime(t.due_time) : (t.category || 'Any time'))}</span></span></button>`).join('')}</div>`
-    : `<p class="hint" style="margin-top:10px">Nothing in the next two weeks.</p>`;
+  // ---- side: numbers and coming up ----
+  const work = openWork();
+  const workLate = work.filter(w => isLate(w, today)).length;
+  const ptsOpen = openPoints().length;
+  const ren = renewalsBetween(today, addDays(today, 120))[0];
+  const two = v => String(v).padStart(2, '0');
+  const tiles = `<div class="tiles">
+      <a class="tile-n${lateCount ? ' red' : ''}" href="#/tasks"><b>${two(lateCount)}</b><span>Overdue</span></a>
+      <a class="tile-n blu" href="#/team"><b>${two(work.length)}</b><span>Team work open${workLate ? ` · <span class="red">${workLate} late</span>` : ''}</span></a>
+      <a class="tile-n pur" href="#/points"><b>${two(ptsOpen)}</b><span>Points to discuss</span></a>
+      ${ren ? `<a class="tile-n or" href="#/facilities"><b>${two(Math.max(0, diffDays(today, ren.date)))}</b><span>Days · ${esc(ren.title)}</span></a>`
+        : `<a class="tile-n grn" href="#/tasks"><b>${two(todays.filter(t => t.done).length)}</b><span>Done today</span></a>`}
+    </div>`;
 
-  // laptop side card: today's progress and the next reminder
-  const pct = todays.length ? Math.round(doneToday / todays.length * 100) : 0;
-  const nextRem = all.filter(t => !t.done && t.remind_at && Date.parse(t.remind_at) > Date.now()).sort((a, b) => a.remind_at.localeCompare(b.remind_at))[0];
+  const until = addDays(today, 14);
+  const cu = [];
+  for (const t of all) if (!t.done && t.due_date && t.due_date > today && t.due_date <= until) cu.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
+  for (const d of pdays) if (d.date > today && d.date <= until) cu.push({ d: d.date, hm: '09:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">Points with ${esc(namesLabel(d.people))} · ${d.count}</span>${d.high ? '<span class="hi">HIGH</span>' : ''}</a>` });
+  cu.sort((a, b) => a.d.localeCompare(b.d) || a.hm.localeCompare(b.hm));
+  let cuHtml = '', lastD = '', shown = 0;
+  for (const c of cu) {
+    if (shown >= 9) break;
+    if (c.d !== lastD) { cuHtml += `<div class="cu-day">${esc(relDay(c.d) === 'Tomorrow' ? 'Tomorrow' : shortDay(c.d))}</div>`; lastD = c.d; }
+    cuHtml += c.html; shown++;
+  }
 
   return `
-  <header class="hero">${BGSTAR}
-    <div class="hero-top">
-      <div class="hero-brand">${STAR}<span>Star Desk</span></div>
-      <div class="hero-acts">
-        <a class="hbtn" href="#/more" aria-label="${esc(sync.label)}" title="${esc(sync.label)}">${icon(sync.icon)}</a>
-        <a class="hav" href="#/more" aria-label="Settings">${esc(CONFIG.userName.charAt(0))}</a>
+  <section class="hello" aria-label="Today">
+    <div class="hello-row">
+      <div>
+        <div class="g">${esc(greeting().toUpperCase())},</div>
+        <h1>${esc(CONFIG.userName)}<i>.</i></h1>
+        <div class="sub">${sub}</div>
+      </div>
+      <div class="qa-wrap">
+        <form class="qa" data-form="qa" autocomplete="off">
+          <label for="qa-in" class="vh">Quick add a task</label>
+          <input id="qa-in" name="qa" value="${esc(st.qa)}" placeholder="Add a task, e.g. “Call SBI 3pm !”" enterkeyhint="done" autocomplete="off">
+          <button class="qa-go" type="submit" aria-label="Add task">${icon('plus')}</button>
+        </form>
+        <div class="qa-hint" id="qa-hint" aria-live="polite">${esc(describe(st.qa, sel))}</div>
       </div>
     </div>
-    <h1>${greeting()}, ${esc(CONFIG.userName)}</h1>
-    <div class="sub">${esc(sub)}</div>
-  </header>
-  <form class="qa" data-form="qa" autocomplete="off">
-    <label for="qa-in" class="vh">Quick add a task</label>
-    <input id="qa-in" name="qa" value="${esc(st.qa)}" placeholder="Add a task, e.g. “Call SBI 3pm”" enterkeyhint="done" autocomplete="off">
-    <button class="qa-go" type="submit" aria-label="Add task">${icon('plus')}</button>
-  </form>
-  <div class="qa-hint" id="qa-hint" aria-live="polite">${esc(describe(st.qa, sel))}</div>
+  </section>
   <div class="page">
     <div class="cols">
       <div class="stack">
-        <section aria-label="Week">
+        ${nextCard}
+        <section aria-labelledby="wk-h">
           <div class="wk-head">
-            <span class="wk-title">${monthLabel(days)}</span>
+            <h2 class="big-h" id="wk-h">${sel >= ws && today >= ws && today <= addDays(ws, 6) ? 'This week' : `Week of ${esc(fmtDate(ws))}`}</h2>
             <span class="wk-nav">
               ${sel !== today ? '<button type="button" class="btn sm" data-act="goToday">Today</button>' : ''}
               <button type="button" class="ibtn" data-act="week" data-n="-7" aria-label="Previous week">${icon('left')}</button>
@@ -126,25 +179,19 @@ export function render(ctx) {
           <div class="week">${week}</div>
         </section>
         <section aria-labelledby="plan-h">
-          <div class="sh"><h2 id="plan-h">${planTitle}</h2><span class="aside">${planAside}</span></div>
-          ${dTotal ? `<div class="hint hide-desk">${icon('arrowR')}<span>Swipe right to finish</span><span class="sep">·</span>${icon('arrowL')}<span>left to remind later</span></div>
-          <div class="hint hide-phone">Click the circle to finish · ${icon('clock')} to remind later · click a task for details</div>` : ''}
-          <div class="plan">${planBody}</div>
+          <div class="sh"><h2 id="plan-h">${esc(planTitle)}${dTotal ? ` · ${dTotal + (pd ? 1 : 0)}` : ''}</h2><span class="aside">${dTotal ? `${dDone} of ${dTotal} done` : ''}</span></div>
+          ${planBody}
+          ${dTotal ? `<div class="hint hide-desk">${icon('arrowR')}<span>Swipe right to finish</span><span class="sep">·</span>${icon('arrowL')}<span>left to remind later</span></div>` : ''}
         </section>
         ${overdueBlock}
       </div>
-      <div class="stack">
-        <div class="side-card hide-phone">
-          <h3>Today</h3>
-          <div class="big-n">${doneToday} of ${todays.length}<small>done</small></div>
-          <div class="prog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Today's progress"><i style="width:${pct}%"></i></div>
-          <div class="next-rem">${icon('bell')}<span>${nextRem ? `Next reminder: <b>${esc(fmtWhen(new Date(nextRem.remind_at)))}</b> · ${esc(nextRem.title)}` : 'No reminders coming up'}</span></div>
-        </div>
-        <section class="side-card cu-wrap" aria-labelledby="cu-h">
-          <div class="sh"><h2 id="cu-h">Coming up</h2><a href="#/tasks" data-act="seeUpcoming" style="font-size:13px;font-weight:600;text-decoration:none">See all</a></div>
-          ${cu}
+      <aside class="stack" aria-label="At a glance">
+        <div class="hide-phone">${tiles}</div>
+        <section class="side-card" aria-labelledby="cu-h">
+          <div class="sh" style="align-items:center"><h2 class="big-h" id="cu-h">Coming up</h2><a href="#/tasks" data-act="seeUpcoming" class="btn ghost sm">See all</a></div>
+          ${cuHtml ? `<div class="cu-list">${cuHtml}</div>` : '<p class="hint">Nothing in the next two weeks.</p>'}
         </section>
-      </div>
+      </aside>
     </div>
   </div>`;
 }

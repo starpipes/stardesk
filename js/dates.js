@@ -92,9 +92,10 @@ export function parseQuick(input, base = todayYmd()) {
   let date = null, time = null, priority = null, m;
   const cut = mm => { s = s.slice(0, mm.index) + ' ' + s.slice(mm.index + mm[0].length); };
 
-  if ((m = s.match(/\s(?:!high|!h|!!|urgent)(?=\s)/i))) { priority = 'high'; cut(m); }
-  else if ((m = s.match(/\s(?:!medium|!med|!m)(?=\s)/i))) { priority = 'medium'; cut(m); }
-  else if ((m = s.match(/\s(?:!low|!l)(?=\s)/i))) { priority = 'low'; cut(m); }
+  // Two levels: "!" or "urgent" makes it High; anything else is normal.
+  if ((m = s.match(/\s(?:!high|!h|!!|!|urgent|important)(?=\s)/i))) { priority = 'high'; cut(m); }
+  else if ((m = s.match(/^\s!+(?=\S)/))) { priority = 'high'; cut(m); }
+  else if ((m = s.match(/\s(?:!medium|!med|!m|!low|!l|!normal|!n)(?=\s)/i))) { cut(m); }
 
   if ((m = s.match(/\s(?:at\s+|@\s*)?(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)(?=\s)/i))) {
     const h = +m[1], mi = +(m[2] || 0);

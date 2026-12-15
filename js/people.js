@@ -7,8 +7,8 @@ export const GROUPS = { team: 'Team', management: 'Management', auditors: 'Audit
 export const GROUP_ORDER = ['management', 'auditors', 'team', 'other'];
 // [background, text] pairs, picked in turn for new people
 export const PALETTE = [
-  ['#E2F3F1', '#086C62'], ['#EEEAFB', '#5B3FC4'], ['#FBF0DF', '#9A5800'], ['#FBE7EE', '#B42350'],
-  ['#E6EEF9', '#0155AE'], ['#E3F5EC', '#12805C'], ['#FDE8E7', '#B42318'], ['#EEF2F7', '#3D4757']
+  ['var(--teal-s)', 'var(--teal)'], ['var(--pur-s)', 'var(--pur)'], ['var(--amb-s)', 'var(--amb)'], ['var(--rose-s)', 'var(--rose)'],
+  ['var(--blu-s)', 'var(--blu)'], ['var(--grn-s)', 'var(--grn)'], ['var(--red-s)', 'var(--red)'], ['var(--slate-s)', 'var(--slate)']
 ];
 
 const plainName = name => String(name || '').replace(/^(mr|mrs|ms|dr|ca|cma|shri|smt)\.?\s+/i, '').trim();
@@ -47,7 +47,7 @@ export function openPeopleManager() {
   const all = listPeople();
   const back = () => openPeopleManager();
   const html = `
-  <div class="sh-top"><div><h2>People</h2><div class="sub">${all.length ? `${all.length === 1 ? '1 person' : all.length + ' people'} · used in Work allocation and Discussion points` : 'No one added yet'}</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+  <div class="sh-top"><div><h2>People</h2><div class="sub">${all.length ? `${all.length === 1 ? '1 person' : all.length + ' people'} · used in Team work and Points` : 'No one added yet'}</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
   ${GROUP_ORDER.map(g => { const ps = all.filter(p => p.group === g); return ps.length ? `<div class="grp-h" style="margin:14px 2px 8px">${GROUPS[g]} <span class="n">${ps.length}</span></div><div class="plist" style="margin-top:0">${ps.map(p => `<button type="button" class="pcard" data-s="edit" data-id="${p.id}">${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b><small>${esc(p.role || GROUPS[p.group])}</small></span>${icon('pencil')}</button>`).join('')}</div>` : ''; }).join('')}
   <div class="sh-acts" style="margin-top:16px"><span class="sp"></span><button type="button" class="btn" data-s="close">Close</button><button type="button" class="btn primary" data-s="add">${icon('plus')}Add a person</button></div>`;
   openSheet(html, {

@@ -61,7 +61,7 @@ export function visitTitle(v, cfg = getCfg()) {
 const claimId = m => store.list('claim').find(c => c.month === m);
 const monthLabel = m => { const d = parseYmd(`${m}-01`); return `${MON_L[d.getMonth()]} ${d.getFullYear()}`; };
 const visitsIn = m => store.list('visit').filter(v => (v.date || '').slice(0, 7) === m).sort((a, b) => a.date.localeCompare(b.date) || (a.created_at || '').localeCompare(b.created_at || ''));
-const STATUS = { draft: ['Not submitted', '#3D4757', '#EEF2F7'], submitted: ['Submitted', '#9A5800', '#FBF0DF'], paid: ['Paid', '#12805C', '#E3F5EC'] };
+const STATUS = { draft: ['Not submitted', 'var(--slate)', 'var(--slate-s)'], submitted: ['Submitted', 'var(--amb)', 'var(--amb-s)'], paid: ['Paid', 'var(--grn)', 'var(--grn-s)'] };
 
 const st = { month: null, preview: false };
 

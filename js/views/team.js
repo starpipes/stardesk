@@ -1,54 +1,53 @@
-// Work allocation: work given to the team. You update the status; each due date
-// puts a follow-up into My tasks (10:00 AM on the due date).
+// Team work: work given to the team. You move it through To start → In progress → Waiting → Done;
+// each due date puts a follow-up into To do (10:00 AM on the due date).
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
 import { todayYmd, addDays, startOfWeek, diffDays, dm, ymd, plural, fmtDate } from '../dates.js';
-import { PRIO, PRIO_RANK } from '../tasks.js';
 import { pageHead, empty } from '../components.js';
-import { avatar, listPeople, person, personOptions, openPersonSheet, byName } from '../people.js';
+import { avatar, listPeople, person, personOptions, openPersonSheet, byName, firstName } from '../people.js';
 import { syncLinked, removeLinked, undoable } from '../links.js';
 
 export const STATUS = {
-  not_started: ['Not started', '#EEF2F7', '#3D4757'],
-  in_progress: ['In progress', '#E6EEF9', '#0155AE'],
-  waiting: ['Waiting', '#FBF0DF', '#9A5800'],
-  done: ['Done', '#E3F5EC', '#12805C']
+  not_started: ['To start', 'var(--slate-s)', 'var(--slate)'],
+  in_progress: ['In progress', 'var(--blu-s)', 'var(--blu)'],
+  waiting: ['Waiting', 'var(--amb-s)', 'var(--amb)'],
+  done: ['Done', 'var(--grn-s)', 'var(--grn)']
 };
 const NEXT = { not_started: 'in_progress', in_progress: 'waiting', waiting: 'done', done: 'not_started' };
+const COLS = [['not_started', ''], ['in_progress', 'p'], ['waiting', 'w']];
 export const CATS = {
-  'Odoo': ['#EEEAFB', '#5B3FC4'], 'Accounting': ['#E6EEF9', '#0155AE'], 'GST and tax': ['#E2F3F1', '#086C62'],
-  'Audit': ['#FBF0DF', '#9A5800'], 'Banking': ['#FBE7EE', '#B42350'], 'MIS': ['#EEF2F7', '#3D4757']
+  'Odoo': ['var(--pur-s)', 'var(--pur)'], 'Accounting': ['var(--blu-s)', 'var(--blu)'], 'GST and tax': ['var(--teal-s)', 'var(--teal)'],
+  'Audit': ['var(--amb-s)', 'var(--amb)'], 'Banking': ['var(--rose-s)', 'var(--rose)'], 'MIS': ['var(--slate-s)', 'var(--slate)']
 };
-export const catColor = c => CATS[c] || ['#EEF2F7', '#3D4757'];
-const PRIO_FG = { high: '#B42318', medium: '#9A5800', low: '#5B6575' };
-const TONE = { late: ['#FDE8E7', '#B42318'], today: ['#FBF0DF', '#9A5800'], done: ['#E3F5EC', '#12805C'], plain: ['#EEF2F7', '#3D4757'] };
-const SEGS = [['open', 'Open'], ['overdue', 'Overdue'], ['week', 'This week'], ['done', 'Done'], ['all', 'All']];
-const SORTS = [['due', 'Sort: due date'], ['prio', 'Sort: priority'], ['person', 'Sort: person'], ['start', 'Sort: start date']];
+export const catColor = c => CATS[c] || ['var(--slate-s)', 'var(--slate)'];
+const TONE = { late: ['var(--red-s)', 'var(--red)'], today: ['var(--amb-s)', 'var(--amb)'], done: ['var(--grn-s)', 'var(--grn)'], plain: ['var(--slate-s)', 'var(--mu)'] };
+const SEGS = [['open', 'Open'], ['week', 'This week'], ['late', 'Late'], ['done', 'Done']];
 
-const st = { seg: 'open', person: 'all', cat: 'all', prio: 'all', status: 'all', sort: 'due', q: '' };
+const st = { seg: 'open', person: 'all', cat: 'all', high: false, q: '', showDone: false };
 
 const statusOf = w => (STATUS[w.status] ? w.status : 'not_started');
 export const isLate = (w, today = todayYmd()) => statusOf(w) !== 'done' && !!w.due_date && w.due_date < today;
 export const openWork = () => store.list('work').filter(w => statusOf(w) !== 'done');
+const isHigh = w => w.priority === 'high';
 
 function dueTag(w, today) {
   if (statusOf(w) === 'done') return [`Done${w.done_at ? ' ' + dm(ymd(new Date(w.done_at))) : ''}`, TONE.done];
   if (!w.due_date) return ['No due date', TONE.plain];
   const n = diffDays(today, w.due_date);
-  if (n < 0) return [`${-n}d late`, TONE.late];
+  if (n < 0) return [-n === 1 ? '1 day late' : `${-n} days late`, TONE.late];
   if (n === 0) return ['Due today', TONE.today];
   if (n === 1) return ['Due tomorrow', TONE.plain];
   return [`Due ${dm(w.due_date)}`, TONE.plain];
 }
 
-// ---------- follow-up task in My tasks ----------
+// ---------- follow-up task in To do ----------
 export function syncFollowup(w, reopen = false) {
   if (!w.due_date) { syncLinked(w, 'followup', null); return; }
   const p = person(w.person_id);
   syncLinked(w, 'followup', {
     title: `Follow up: ${w.title}${p ? ` (${p.name})` : ''}`,
     due_date: w.due_date, due_time: '10:00', remind: 'at',
-    category: 'Work allocation', priority: w.priority === 'high' ? 'high' : null,
+    category: 'Work allocation', priority: isHigh(w) ? 'high' : null,
     notes: [p ? `Work given to ${p.name}.` : '', w.notes || ''].filter(Boolean).join('\n'),
     done: statusOf(w) === 'done' ? true : (reopen ? false : undefined)
   });
@@ -64,72 +63,46 @@ function setStatus(id, status) {
   }).undo;
 }
 
-// ---------- the list ----------
-function filtered(all, today) {
-  const q = st.q.trim().toLowerCase();
+// ---------- the board ----------
+function matches(w, today, seg = st.seg) {
+  const s = statusOf(w);
   const weekEnd = addDays(startOfWeek(today), 6);
-  return all.filter(w => {
-    const s = statusOf(w);
-    if (st.seg === 'open' && s === 'done') return false;
-    if (st.seg === 'overdue' && !isLate(w, today)) return false;
-    if (st.seg === 'week' && (s === 'done' || !w.due_date || w.due_date > weekEnd)) return false;
-    if (st.seg === 'done' && s !== 'done') return false;
-    if (st.person !== 'all' && w.person_id !== st.person) return false;
-    if (st.cat !== 'all' && (w.category || '') !== st.cat) return false;
-    if (st.prio !== 'all' && (w.priority || 'medium') !== st.prio) return false;
-    if (st.status !== 'all' && s !== st.status) return false;
-    if (q) {
-      const p = person(w.person_id);
-      if (!`${w.title} ${w.notes || ''} ${w.category || ''} ${p ? p.name : ''}`.toLowerCase().includes(q)) return false;
-    }
-    return true;
-  });
+  if (seg === 'open' && s === 'done') return false;
+  if (seg === 'week' && (s === 'done' || !w.due_date || w.due_date > weekEnd)) return false;
+  if (seg === 'late' && !isLate(w, today)) return false;
+  if (seg === 'done' && s !== 'done') return false;
+  if (st.person !== 'all' && w.person_id !== st.person) return false;
+  if (st.cat !== 'all' && (w.category || '') !== st.cat) return false;
+  if (st.high && !isHigh(w)) return false;
+  const q = st.q.trim().toLowerCase();
+  if (q) {
+    const p = person(w.person_id);
+    if (!`${w.title} ${w.notes || ''} ${w.category || ''} ${p ? p.name : ''}`.toLowerCase().includes(q)) return false;
+  }
+  return true;
 }
-
-function sorter() {
-  const byDue = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999');
-  const doneLast = (a, b) => (statusOf(a) === 'done' ? 1 : 0) - (statusOf(b) === 'done' ? 1 : 0);
-  const pr = w => PRIO_RANK[w.priority || 'medium'] ?? 1;
-  const nm = w => ((person(w.person_id) || {}).name || '~').toLowerCase();
-  return (a, b) => doneLast(a, b) || ({
-    due: () => byDue(a, b) || pr(a) - pr(b),
-    prio: () => pr(a) - pr(b) || byDue(a, b),
-    person: () => nm(a).localeCompare(nm(b)) || byDue(a, b),
-    start: () => (a.start_date || '9999').localeCompare(b.start_date || '9999') || byDue(a, b)
-  }[st.sort] || (() => byDue(a, b)))() || (a.created_at || '').localeCompare(b.created_at || '');
-}
+const byDue = (a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || (isHigh(a) ? 0 : 1) - (isHigh(b) ? 0 : 1) || (a.created_at || '').localeCompare(b.created_at || '');
 
 const ctag = c => { const [bg, fg] = catColor(c); return c ? `<span class="ctag" style="background:${bg};color:${fg}">${esc(c)}</span>` : ''; };
-const ptag = p => `<span class="wprio" style="color:${PRIO_FG[p || 'medium']}"><i style="background:${PRIO_FG[p || 'medium']}"></i>${PRIO[p || 'medium']}</span>`;
 const dtag = ([label, [bg, fg]]) => `<span class="dtag" style="background:${bg};color:${fg}">${esc(label)}</span>`;
 
 function card(w, today) {
   const s = statusOf(w);
   const p = person(w.person_id);
-  const [label, bg, fg] = STATUS[s];
-  return `<article class="wcard${s === 'done' ? ' is-done' : ''}">
+  const late = isLate(w, today);
+  const dueToday = s !== 'done' && w.due_date === today;
+  const next = NEXT[s];
+  const btn = s === 'done'
+    ? `<button type="button" class="wnext fin" data-act="doneWork" data-id="${w.id}" aria-label="Done. Move back to in progress: ${esc(w.title)}" title="Move back to in progress">${icon('check')}</button>`
+    : `<button type="button" class="wnext${next === 'done' ? ' fin' : ''}" data-act="cycle" data-id="${w.id}" aria-label="Move to ${STATUS[next][0]}: ${esc(w.title)}" title="Move to ${STATUS[next][0]}">${icon(next === 'done' ? 'check' : 'arrowR')}</button>`;
+  return `<article class="wcard${s === 'done' ? ' is-done' : ''}${late ? ' late' : dueToday ? ' today' : ''}">
     <button type="button" class="wc-main" data-act="openWork" data-id="${w.id}">
-      <span class="wc-tags">${ctag(w.category)}${ptag(w.priority)}</span>
+      <span class="wc-tags">${ctag(w.category)}${isHigh(w) && s !== 'done' ? '<span class="tag high">High</span>' : ''}</span>
       <span class="wc-title">${esc(w.title)}</span>
-      <span class="wc-meta">${avatar(p, 'sm')}<span class="wc-who">${esc(p ? p.name : 'Not assigned')}</span>${dtag(dueTag(w, today))}</span>
+      <span class="wc-meta">${avatar(p, 'sm')}<span>${esc(p ? p.name : 'Not assigned')}</span>${dtag(dueTag(w, today))}</span>
     </button>
-    <button type="button" class="stbtn" data-act="cycle" data-id="${w.id}" style="background:${bg};color:${fg}" aria-label="Status ${label}. Tap to change">${label}</button>
+    ${btn}
   </article>`;
-}
-
-function tableRow(w, today) {
-  const s = statusOf(w);
-  const p = person(w.person_id);
-  const [, bg, fg] = STATUS[s];
-  return `<tr class="${s === 'done' ? 'is-done' : ''}">
-    <td><button type="button" class="wt-work" data-act="openWork" data-id="${w.id}"><b>${esc(w.title)}</b>${ctag(w.category)}</button></td>
-    <td><span class="wt-who">${avatar(p, 'sm')}<span>${esc(p ? p.name : '—')}</span></span></td>
-    <td class="wt-d">${esc(dm(w.start_date) || '—')}</td>
-    <td class="wt-d"><span class="wt-due">${esc(dm(w.due_date) || '—')}${dtag(dueTag(w, today))}</span></td>
-    <td>${ptag(w.priority)}</td>
-    <td><label><span class="vh">Status of ${esc(w.title)}</span><select class="st-sel" data-st="${w.id}" style="background-color:${bg};color:${fg}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === s ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label></td>
-    <td><button type="button" class="chk${s === 'done' ? ' on' : ''}" data-act="doneWork" data-id="${w.id}" aria-label="${s === 'done' ? 'Mark not done' : 'Mark done'}: ${esc(w.title)}"><span>${icon('check')}</span></button></td>
-  </tr>`;
 }
 
 export function render(ctx) {
@@ -139,68 +112,83 @@ export function render(ctx) {
   if (st.person !== 'all' && !store.get(st.person)) st.person = 'all';
   const open = all.filter(w => statusOf(w) !== 'done');
   const late = all.filter(w => isLate(w, today));
-  const weekEnd = addDays(startOfWeek(today), 6);
-  const counts = {
-    open: open.length, overdue: late.length,
-    week: open.filter(w => w.due_date && w.due_date <= weekEnd).length,
-    done: all.length - open.length, all: all.length
-  };
-  const shown = filtered(all, today).sort(sorter());
-  const isFiltered = st.q || st.person !== 'all' || st.cat !== 'all' || st.prio !== 'all' || st.status !== 'all';
+  const weekStart = startOfWeek(today);
+  const counts = {};
+  for (const [k] of SEGS) counts[k] = all.filter(w => matches(w, today, k)).length;
 
-  // people who have work, plus your team, as chips
+  // the people rail: everyone with work, plus your team
   const team = people.filter(p => p.group === 'team' || all.some(w => w.person_id === p.id)).sort(byName);
-  const pChip = (id, label, av, n) => `<button type="button" class="chip pchip" data-act="person" data-v="${id}" aria-pressed="${st.person === id}">${av}${esc(label)} <span class="n">${n}</span></button>`;
-  const personRow = `<div class="row-scroll" role="group" aria-label="Team">
-      ${pChip('all', 'Everyone', '<span class="pav sm all" aria-hidden="true">ALL</span>', open.length)}
-      ${team.map(p => pChip(p.id, p.name, avatar(p, 'sm'), open.filter(w => w.person_id === p.id).length)).join('')}
-      <button type="button" class="chip dashed" data-act="addPerson">${icon('plus')}Person</button>
-      ${st.person !== 'all' ? `<button type="button" class="btn ghost sm" data-act="editPerson">${icon('pencil')}Edit ${esc((person(st.person) || {}).name || '')}</button>` : ''}
-    </div>`;
+  const note = p => {
+    const ws = open.filter(w => w.person_id === p.id);
+    const l = ws.filter(w => isLate(w, today)).length;
+    const t = ws.filter(w => w.due_date === today).length;
+    if (l) return `<small class="warn">${l} late</small>`;
+    if (t) return `<small class="soon">${t} due today</small>`;
+    return `<small>${esc(p.role || (ws.length ? plural(ws.length, 'open item') : 'Nothing open'))}</small>`;
+  };
+  const rail = `<nav class="prail" aria-label="People">
+      <h2 class="sec">People</h2>
+      <button type="button" class="pcard" data-act="person" data-v="all" ${st.person === 'all' ? 'aria-current="true"' : ''}><span class="pav all" aria-hidden="true">ALL</span><span class="pc-tx"><b>Everyone</b><small>${late.length ? `<span class="red">${late.length} late</span>` : plural(team.length, 'person').replace('persons', 'people')}</small></span><span class="pc-n">${open.length}</span></button>
+      ${team.map(p => { const n = open.filter(w => w.person_id === p.id).length; return `<button type="button" class="pcard" data-act="person" data-v="${p.id}" ${st.person === p.id ? 'aria-current="true"' : ''}>${avatar(p)}<span class="pc-tx"><b>${esc(p.name)}</b>${note(p)}</span><span class="pc-n${n ? '' : ' zero'}">${n}</span></button>`; }).join('')}
+      <button type="button" class="pcard dashed" data-act="addPerson">${icon('plus')}Add person</button>
+    </nav>`;
 
   const cats = [...new Set([...Object.keys(CATS), ...all.map(w => w.category).filter(Boolean)])];
-  const sel = (id, label, cur, opts) => `<label><span class="vh">${label}</span><select class="chip-sel${cur !== 'all' && id !== 'wk-sort' ? ' on' : ''}" id="${id}">${opts.map(([k, l]) => `<option value="${esc(k)}" ${cur === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
-  const filterRow = `<div class="row-scroll" role="group" aria-label="Filter and sort">
-      ${sel('wk-cat', 'Category', st.cat, [['all', 'All categories'], ...cats.map(c => [c, c])])}
-      ${sel('wk-status', 'Status', st.status, [['all', 'All statuses'], ...Object.entries(STATUS).map(([k, v]) => [k, v[0]])])}
-      ${sel('wk-prio', 'Priority', st.prio, [['all', 'All priorities'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']])}
-      ${sel('wk-sort', 'Sort by', st.sort, SORTS)}
-      ${isFiltered ? '<button type="button" class="btn ghost sm" data-act="clear">Clear filters</button>' : ''}
+  const isFiltered = st.q || st.cat !== 'all' || st.high;
+  const sel = st.person !== 'all' ? person(st.person) : null;
+  const bar = `<div class="bar" role="group" aria-label="Show and filter">
+      <div class="segs" role="group" aria-label="Show">${SEGS.map(([k, l]) => `<button type="button" class="${k === 'late' && counts.late ? 'warn' : ''}" data-act="seg" data-v="${k}" aria-pressed="${st.seg === k}">${l} <span class="n">${counts[k]}</span></button>`).join('')}</div>
+      <button type="button" class="tgl" data-act="high" aria-pressed="${st.high}">${icon('flag')}High only</button>
+      <label><span class="vh">Category</span><select class="chip-sel${st.cat !== 'all' ? ' on' : ''}" id="wk-cat"><option value="all">All categories</option>${cats.map(c => `<option value="${esc(c)}" ${st.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label class="search">${icon('search')}<span class="vh">Search work</span><input id="wk-q" type="search" value="${esc(st.q)}" placeholder="Search work, people, notes" autocomplete="off"></label>
+      ${isFiltered ? '<button type="button" class="btn ghost sm" data-act="clear">Clear</button>' : ''}
+      ${sel ? `<button type="button" class="btn ghost sm" data-act="editPerson">${icon('pencil')}Edit ${esc(firstName(sel.name))}</button>` : ''}
     </div>`;
 
+  const shown = all.filter(w => matches(w, today)).sort(byDue);
   let body;
   if (!all.length) {
-    body = `<div style="margin-top:18px">${empty(people.length ? 'No work allocated yet' : 'Start by adding your team', people.length ? 'Allocate work to a team member. You update the status as it moves.' : 'Add the people you give work to. They don’t need the app: you keep their status here.', `<div class="acts-c">${people.length ? '' : `<button type="button" class="btn sm" data-act="addPerson">${icon('plus')}Add a person</button>`}<button type="button" class="btn sm primary" data-act="newWork">${icon('plus')}Allocate work</button></div>`)}</div>`;
+    body = empty(people.length ? 'No work given yet' : 'Start by adding your team', people.length ? 'Give work to a team member. You move it along as it progresses.' : 'Add the people you give work to. They don’t need the app: you keep their status here.', `<div class="acts-c">${people.length ? '' : `<button type="button" class="btn sm" data-act="addPerson">${icon('plus')}Add a person</button>`}<button type="button" class="btn sm primary" data-act="newWork">${icon('plus')}Allocate work</button></div>`);
+  } else if (st.seg === 'done') {
+    body = shown.length ? `<div class="klist" style="margin-top:18px;max-width:720px">${shown.sort((a, b) => (b.done_at || '').localeCompare(a.done_at || '')).map(w => card(w, today)).join('')}</div>` : empty('Nothing done yet', 'Work you mark done shows up here.');
   } else if (!shown.length) {
-    body = `<div style="margin-top:18px">${empty('No work matches these filters', 'Try another view or clear the filters.', '<button type="button" class="btn sm" data-act="clearAll">Clear filters</button>')}</div>`;
-  } else if (ctx.wide) {
-    body = `<div class="wt-wrap"><table class="wt"><thead><tr><th>Work</th><th>Assigned to</th><th>Start</th><th>Due</th><th>Priority</th><th>Status</th><th>Done</th></tr></thead><tbody>${shown.map(w => tableRow(w, today)).join('')}</tbody></table></div>`;
+    body = empty('No work matches', 'Try another view or clear the filters.', '<button type="button" class="btn sm" data-act="clearAll">Show all open work</button>');
   } else {
-    body = `<div class="wlist">${shown.map(w => card(w, today)).join('')}</div>`;
+    const cols = COLS.map(([k, dot]) => {
+      const ws = shown.filter(w => statusOf(w) === k);
+      return `<section class="kcol" aria-label="${STATUS[k][0]}"><div class="kcol-h"><i class="${dot}"></i><b>${STATUS[k][0]}</b><span>${ws.length}</span></div>
+        <div class="klist">${ws.length ? ws.map(w => card(w, today)).join('') : '<div class="kempty">Nothing here</div>'}</div></section>`;
+    }).join('');
+    const doneWeek = all.filter(w => statusOf(w) === 'done' && w.done_at && ymd(new Date(w.done_at)) >= weekStart && matches(w, today, 'done'));
+    body = `<div class="kan">${cols}</div>
+      ${doneWeek.length ? `<button type="button" class="more-done" data-act="showDone" aria-expanded="${st.showDone}"><span class="ok">${icon('check')}</span>Done this week · ${doneWeek.length} · ${st.showDone ? 'Hide' : 'Show'}</button>
+        ${st.showDone ? `<div class="klist" style="margin-top:12px;max-width:720px">${doneWeek.map(w => card(w, today)).join('')}</div>` : ''}` : ''}`;
   }
 
-  const sub = all.length ? `${plural(open.length, 'open item')}${late.length ? ` · ${late.length} overdue` : ''} · ${team.length === 1 ? '1 person' : team.length + ' people'}` : 'Work you give your team, with status and follow-ups';
+  const subHtml = all.length
+    ? `${open.length} OPEN${late.length ? ` · <span class="red">${late.length} LATE</span>` : ''} · ${team.length === 1 ? '1 PERSON' : team.length + ' PEOPLE'}<span class="hide-phone"> · DUE DATES SHOW UP IN YOUR TO DO</span>`
+    : 'WORK YOU GIVE YOUR TEAM';
   return `
-  ${pageHead({ title: 'Work allocation', sub, action: `<button type="button" class="hadd" data-act="newWork" aria-label="Allocate work">${icon('plus')}<span class="hide-phone">Allocate work</span></button>` })}
+  ${pageHead({ title: 'Team work', subHtml, action: `<button type="button" class="hadd" data-act="newWork" aria-label="Allocate work">${icon('plus')}<span class="hide-phone">Allocate work</span></button>` })}
   <div class="page">
-    <div class="tools">
-      <label class="search">${icon('search')}<span class="vh">Search work</span><input id="wk-q" type="search" value="${esc(st.q)}" placeholder="Search work, people, notes" autocomplete="off"></label>
-      <div class="row-scroll" role="group" aria-label="Show">
-        ${SEGS.map(([k, l]) => `<button type="button" class="chip seg${k === 'overdue' && counts.overdue ? ' red' : ''}" data-act="seg" data-v="${k}" aria-pressed="${st.seg === k}">${l} <span class="n">${counts[k]}</span></button>`).join('')}
+    <div class="tw-cols">
+      ${rail}
+      <div style="min-width:0">
+        ${bar}
+        <div style="margin-top:4px">${body}</div>
+        ${all.length && st.seg !== 'done' ? `<p class="hint">Tap the arrow to move work to the next stage · on the due date a follow-up appears in To do at 10:00 AM</p>` : ''}
       </div>
-      ${personRow}
-      ${filterRow}
     </div>
-    ${all.length ? `<div class="hint" style="margin-top:12px">${ctx.wide ? 'Change a status from its list' : 'Tap a status to update it'} · due dates add a follow-up to My tasks at 10:00 AM${shown.length !== all.length ? ` · showing ${shown.length} of ${all.length}` : ''}</div>` : ''}
-    ${body}
   </div>`;
 }
 
 export const actions = {
   seg(el) { st.seg = el.dataset.v; return true; },
   person(el) { st.person = el.dataset.v; return true; },
-  clear() { st.q = ''; st.person = 'all'; st.cat = 'all'; st.prio = 'all'; st.status = 'all'; return true; },
-  clearAll() { st.q = ''; st.person = 'all'; st.cat = 'all'; st.prio = 'all'; st.status = 'all'; st.seg = 'all'; return true; },
+  high() { st.high = !st.high; return true; },
+  showDone() { st.showDone = !st.showDone; return true; },
+  clear() { st.q = ''; st.cat = 'all'; st.high = false; return true; },
+  clearAll() { st.q = ''; st.person = 'all'; st.cat = 'all'; st.high = false; st.seg = 'open'; return true; },
   newWork() { openWorkSheet(null, st.person !== 'all' ? { person_id: st.person } : {}); },
   openWork(el) { openWorkSheet(el.dataset.id); },
   addPerson() { openPersonSheet(null, { group: 'team' }); },
@@ -230,15 +218,7 @@ export function onInput(e, ctx) {
   qTimer = setTimeout(() => ctx.render(), 120);
 }
 export function onChange(e, ctx) {
-  const t = e.target;
-  const map = { 'wk-cat': 'cat', 'wk-status': 'status', 'wk-prio': 'prio', 'wk-sort': 'sort' };
-  if (map[t.id]) { st[map[t.id]] = t.value; ctx.render(); return; }
-  if (t.dataset.st) {
-    const w = store.get(t.dataset.st);
-    if (!w) return;
-    const undo = setStatus(w.id, t.value);
-    toast(`${STATUS[t.value][0]} · ${w.title}`, { actionLabel: 'Undo', action: undo });
-  }
+  if (e.target.id === 'wk-cat') { st.cat = e.target.value; ctx.render(); }
 }
 
 // ---------- allocate / edit sheet ----------
@@ -246,7 +226,7 @@ export function openWorkSheet(id, defaults = {}, draft = null) {
   const w = id ? store.get(id) : null;
   if (id && !w) return;
   const today = todayYmd();
-  const v = draft || (w ? { ...w } : { title: '', person_id: defaults.person_id || '', category: '', start_date: today, due_date: defaults.due_date || addDays(today, 7), priority: 'medium', status: 'not_started', notes: '' });
+  const v = draft || (w ? { ...w } : { title: '', person_id: defaults.person_id || '', category: '', start_date: today, due_date: defaults.due_date || addDays(today, 7), priority: null, status: 'not_started', notes: '' });
   const people = listPeople();
   const cats = [...new Set([...Object.keys(CATS), ...store.list('work').map(x => x.category).filter(Boolean)])];
   const updates = (w && w.updates) || [];
@@ -263,14 +243,14 @@ export function openWorkSheet(id, defaults = {}, draft = null) {
       <label class="fl"><span>Start date</span><input class="inp" type="date" name="start_date" value="${v.start_date || ''}"></label>
       <label class="fl"><span>Due date</span><input class="inp" type="date" name="due_date" value="${v.due_date || ''}"></label>
     </div>
-    <div class="fl"><span id="wf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="wf-pl">${['high', 'medium', 'low'].map(k => `<label><input type="radio" name="priority" value="${k}" ${(v.priority || 'medium') === k ? 'checked' : ''}><span>${PRIO[k]}</span></label>`).join('')}</div></div>
-    <div class="fl"><span id="wf-sl">Status</span><div class="segc st4" role="radiogroup" aria-labelledby="wf-sl">${Object.entries(STATUS).map(([k, s]) => `<label><input type="radio" name="status" value="${k}" ${statusOf(v) === k ? 'checked' : ''}><span>${s[0]}</span></label>`).join('')}</div></div>
+    <div class="fl"><span id="wf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="wf-pl">${[['high', 'High'], ['', 'Normal']].map(([k, l]) => `<label><input type="radio" name="priority" value="${k}" ${(isHigh(v) ? 'high' : '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+    <div class="fl"><span id="wf-sl">Status</span><div class="segc" role="radiogroup" aria-labelledby="wf-sl">${Object.entries(STATUS).map(([k, s]) => `<label><input type="radio" name="status" value="${k}" ${statusOf(v) === k ? 'checked' : ''}><span>${s[0]}</span></label>`).join('')}</div></div>
     <label class="fl"><span>Notes</span><textarea class="inp" name="notes" rows="2" placeholder="Details, files to use, who to check with…">${esc(v.notes || '')}</textarea></label>
     ${w ? `<div class="fl"><span>Progress updates</span>
       <div class="upd-add"><input class="inp" id="wf-upd" placeholder="e.g. Arun says 80% done, pending 3 vendors" autocomplete="off"><button type="button" class="btn" data-s="upd">Add</button></div>
       ${updates.length ? `<ul class="upd">${updates.slice().reverse().map(u => `<li><b>${esc(fmtDate(ymd(new Date(u.at))))}</b><span>${esc(u.text)}</span></li>`).join('')}</ul>` : ''}
     </div>` : ''}
-    <div class="note">${icon('bell')}<span>On the due date a follow-up appears in My tasks at 10:00 AM, with a reminder. Marking the work Done closes it.</span></div>
+    <div class="note">${icon('bell')}<span>On the due date a follow-up appears in To do at 10:00 AM, with a reminder. Marking the work Done closes it.</span></div>
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">
       ${w ? `<button type="button" class="btn danger" data-s="delete">${icon('trash')}Delete</button>` : ''}
@@ -290,7 +270,7 @@ export function openWorkSheet(id, defaults = {}, draft = null) {
       const read = () => ({
         title: f.title.value.trim(), person_id: f.person_id.value === '__add' ? '' : f.person_id.value,
         category: f.category.value.trim(), start_date: f.start_date.value || null, due_date: f.due_date.value || null,
-        priority: (form.querySelector('[name="priority"]:checked') || {}).value || 'medium',
+        priority: (form.querySelector('[name="priority"]:checked') || {}).value || null,
         status: (form.querySelector('[name="status"]:checked') || {}).value || 'not_started',
         notes: f.notes.value.trim()
       });

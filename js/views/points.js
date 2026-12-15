@@ -1,143 +1,198 @@
-// Discussion points: things to raise with each person, grouped as
-// Management, Auditors and Team. Tick a point once it is discussed.
+// Points: things to raise with people. A point can be for several people and have a date to
+// discuss it; dated points show in To do and Today, with a 9:00 AM reminder if wanted.
+// Each person ticks off separately: the point is finished once it is discussed with everyone.
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
-import { todayYmd, dm, dmy, fmtDate, plural } from '../dates.js';
+import { todayYmd, addDays, dm, dmy, parseYmd, DOW_S, MON_S, plural, fmtDate } from '../dates.js';
 import { pageHead, empty } from '../components.js';
 import { openTaskSheet } from '../sheets.js';
-import { GROUPS, avatar, listPeople, person, personOptions, openPersonSheet, firstName } from '../people.js';
+import { GROUPS, GROUP_ORDER, avatar, listPeople, person, openPersonSheet, firstName } from '../people.js';
+import { peopleOf, doneWith, isOpenFor, openPoints as allOpen, pointsFor, openFor, byWaiting, tick, nextDateFor, namesLabel } from '../pointsdata.js';
 
-const SEGS = [['management', 'Management'], ['auditors', 'Auditors'], ['team', 'Team'], ['other', 'Others'], ['all', 'All open']];
-const st = { group: null, qa: '', showDone: false };
+export const openPoints = allOpen;
+const st = { q: '', qa: '', showDone: false, pqDate: null, pqHigh: false, lastPerson: null, shown: null };
 
-export const openPoints = () => store.list('point').filter(p => p.status !== 'discussed');
-const pointsOf = id => store.list('point').filter(p => p.person_id === id);
-const byWaiting = (a, b) => (a.priority === 'high' ? 0 : 1) - (b.priority === 'high' ? 0 : 1) || (a.raised_on || '').localeCompare(b.raised_on || '') || (a.created_at || '').localeCompare(b.created_at || '');
-const lastMet = id => pointsOf(id).filter(p => p.discussed_on).map(p => p.discussed_on).sort().pop() || null;
-
-function setDiscussed(id, on) {
-  const snap = store.snapshot(id);
-  store.update(id, on ? { status: 'discussed', discussed_on: todayYmd() } : { status: 'open', discussed_on: null });
-  return () => store.restore(snap);
-}
+const shortDay = d => { const x = parseYmd(d); return `${DOW_S[x.getDay()]} ${x.getDate()}`; };
+const dayName = (d, today) => {
+  const x = parseYmd(d);
+  const base = `${DOW_S[x.getDay()]} ${x.getDate()} ${MON_S[x.getMonth()]}`;
+  return d === today ? `Today · ${base}` : d === addDays(today, 1) ? `Tomorrow · ${base}` : base;
+};
+const lastMet = pid => pointsFor(pid).map(x => doneWith(x)[pid]).filter(Boolean).sort().pop() || null;
 
 function shareText(p) {
-  const open = pointsOf(p.id).filter(x => x.status !== 'discussed').sort(byWaiting);
+  const open = openFor(p.id).sort(byWaiting);
   return `Points to discuss with ${p.name} (${dmy(todayYmd())})\n` + open.map((x, i) => `${i + 1}. ${x.text}${x.priority === 'high' ? ' (important)' : ''}`).join('\n');
 }
 
-function pointRow(x) {
-  const done = x.status === 'discussed';
+// one point, seen from one person's list
+function pointRow(x, pid, today) {
+  const done = !isOpenFor(x, pid);
+  const dw = doneWith(x);
+  const others = peopleOf(x).filter(id => id !== pid);
+  const meta = done
+    ? `Discussed ${esc(dm(dw[pid]))}${x.outcome ? ' · ' + esc(x.outcome) : ''}`
+    : [`Added ${esc(dm(x.raised_on || today))}`, x.remind && x.discuss_on && x.discuss_on >= today ? 'reminder 9:00 AM' : ''].filter(Boolean).join(' · ');
+  const also = others.length ? `<span class="also"><em>ALSO WITH</em>${others.map(id => {
+    const p = person(id);
+    const on = dw[id];
+    return `<span class="wchip${on ? ' done' : ''}">${avatar(p)}${esc(p ? firstName(p.name) : 'Removed')}${on ? ` · discussed ${esc(shortDay(on))}${icon('check')}` : ' · open'}</span>`;
+  }).join('')}</span>` : '';
   return `<div class="prow${done ? ' is-done' : ''}">
-    <button type="button" class="chk${x.priority === 'high' ? ' p-high' : ''}" data-act="tick" data-id="${x.id}" aria-label="${done ? 'Mark not discussed' : 'Mark discussed'}: ${esc(x.text)}"><span>${icon('check')}</span></button>
+    <button type="button" class="chk${x.priority === 'high' ? ' p-high' : ''}" data-act="tick" data-id="${x.id}" aria-label="${done ? 'Mark not discussed' : 'Mark discussed'} with ${esc((person(pid) || {}).name || 'them')}: ${esc(x.text)}"><span>${icon('check')}</span></button>
     <button type="button" class="tb" data-act="openPoint" data-id="${x.id}">
       <span class="tt">${esc(x.text)}</span>
-      <span class="tm">${done ? `Discussed ${esc(dm(x.discussed_on))}${x.outcome ? ' · ' + esc(x.outcome) : ''}` : `Added ${esc(dm(x.raised_on || todayYmd()))}`}</span>
+      <span class="tm">${meta}</span>
+      ${also}
     </button>
-    ${x.priority === 'high' && !done ? '<span class="tag high">Important</span>' : ''}
+    ${x.priority === 'high' && !done ? '<span class="tag high">High</span>' : ''}
   </div>`;
 }
 
-function personCard(p, sel) {
-  const open = pointsOf(p.id).filter(x => x.status !== 'discussed').length;
+function personCard(p, sel, today) {
+  const open = openFor(p.id).length;
+  const nd = nextDateFor(p.id, today);
   const lm = lastMet(p.id);
-  return `<a class="pcard" href="#/points/${p.id}" ${sel ? 'aria-current="true"' : ''}>${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b><small>${esc([p.role, lm ? `last discussed ${dm(lm)}` : ''].filter(Boolean).join(' · ') || GROUPS[p.group])}</small></span>${open ? `<span class="pc-n">${open}</span>` : `<span class="pc-n zero">0</span>`}</a>`;
+  const small = nd ? `<small class="soon">${nd === today ? 'today' : `next ${esc(shortDay(nd))}`}</small>` : `<small>${esc([p.role, lm ? `last ${dm(lm)}` : ''].filter(Boolean).join(' · ') || GROUPS[p.group])}</small>`;
+  return `<a class="pcard" href="#/points/${p.id}" ${sel ? 'aria-current="true"' : ''}>${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b>${small}</span><span class="pc-n${open ? '' : ' zero'}">${open}</span></a>`;
+}
+
+function dateOptions(pid, today) {
+  const used = [...new Set(openFor(pid).map(x => x.discuss_on).filter(d => d && d > addDays(today, 1)))].sort().slice(0, 3);
+  const opts = [['', 'No date'], [today, 'Today'], [addDays(today, 1), 'Tomorrow'], ...used.map(d => [d, shortDay(d)])];
+  if (st.pqDate && !opts.some(o => o[0] === st.pqDate)) opts.push([st.pqDate, shortDay(st.pqDate)]);
+  opts.push(['__pick', 'Pick a date…']);
+  return opts.map(([v, l]) => `<option value="${v}" ${v === (st.pqDate || '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
 
 function personPanel(p, ctx) {
-  const all = pointsOf(p.id);
-  const open = all.filter(x => x.status !== 'discussed').sort(byWaiting);
-  const done = all.filter(x => x.status === 'discussed').sort((a, b) => (b.discussed_on || '').localeCompare(a.discussed_on || '') || (b.updated_at || '').localeCompare(a.updated_at || ''));
-  const shownDone = st.showDone ? done.slice(0, 100) : done.slice(0, 5);
+  const today = ctx.today;
+  const mine = pointsFor(p.id);
+  const open = mine.filter(x => isOpenFor(x, p.id)).sort(byWaiting);
+  const done = mine.filter(x => !isOpenFor(x, p.id)).sort((a, b) => (doneWith(b)[p.id] || '').localeCompare(doneWith(a)[p.id] || ''));
+  const shownDone = st.showDone ? done.slice(0, 100) : [];
+  const lm = lastMet(p.id);
+
+  // group the open points by date
+  const groups = new Map();
+  for (const x of open) {
+    const d = x.discuss_on || '';
+    const key = !d ? 'zz' : d < today ? '0late' : d;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(x);
+  }
+  const body = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, xs]) => {
+    const late = k === '0late', none = k === 'zz';
+    const label = none ? 'No date yet' : late ? 'Overdue' : dayName(k, today);
+    const cls = late ? ' late' : k === today ? ' today' : '';
+    return `<section class="pgrp"><h3 class="pgrp-h${cls}">${esc(label)} <span style="color:var(--fa)">· ${xs.length}</span>${none ? `<button type="button" class="btn ghost sm" data-act="setDates" data-pid="${p.id}">${icon('calendar')}Set a date</button>` : ''}</h3>
+      <div class="plist2">${xs.map(x => pointRow(x, p.id, today)).join('')}</div></section>`;
+  }).join('');
+
   return `<section class="pp" aria-label="Points for ${esc(p.name)}">
     <div class="pp-head">
       ${ctx.wide ? '' : `<a class="ibtn" href="#/points" aria-label="Back to people">${icon('left')}</a>`}
-      ${avatar(p, 'lg')}
-      <div class="pp-who"><b>${esc(p.name)}</b><small>${esc([p.role, GROUPS[p.group]].filter(Boolean).join(' · '))}</small></div>
-      <button type="button" class="ibtn" data-act="share" data-id="${p.id}" aria-label="Share the list" title="Share or copy the list" ${open.length ? '' : 'disabled'}>${icon('share')}</button>
-      <button type="button" class="ibtn" data-act="editPerson" data-id="${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit">${icon('pencil')}</button>
+      ${avatar(p, 'xl')}
+      <div class="pp-who"><b>${esc(p.name)}</b><small>${esc([p.role, GROUPS[p.group], lm ? `last discussed ${dm(lm)}` : ''].filter(Boolean).join(' · '))}</small></div>
+      <div class="pp-acts">
+        <button type="button" class="btn sm" data-act="share" data-id="${p.id}" ${open.length ? '' : 'disabled'}>${icon('share')}<span class="hide-phone">Share list</span></button>
+        <button type="button" class="ibtn" data-act="editPerson" data-id="${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit">${icon('pencil')}</button>
+      </div>
     </div>
-    <form class="qa pq" data-form="pq" data-pid="${p.id}" autocomplete="off">
+    <form class="padd" data-form="pq" data-pid="${p.id}" autocomplete="off">
       <label for="pq-in" class="vh">Add a point for ${esc(p.name)}</label>
       <input id="pq-in" name="pq" value="${esc(st.qa)}" placeholder="Add a point for ${esc(firstName(p.name))}…" enterkeyhint="done" autocomplete="off">
-      <button class="qa-go" type="submit" aria-label="Add point">${icon('plus')}</button>
+      <span class="padd-opts">
+        <label><span class="vh">Discuss on</span><select class="po" id="pq-date">${dateOptions(p.id, today)}</select></label>
+        <input type="date" id="pq-pick" class="vh" tabindex="-1" aria-hidden="true" min="${today}">
+        <button type="button" class="po" data-act="pqPeople">${icon('plus')}People</button>
+        <button type="button" class="po" data-act="pqHigh" aria-pressed="${st.pqHigh}">${icon('flag')}High</button>
+        <button class="qa-go" type="submit" aria-label="Add point">${icon('plus')}</button>
+      </span>
     </form>
-    <div class="hint" style="margin-top:8px">Start with <b>!</b> to mark it important · tick a point once discussed</div>
-    <div class="sh" style="margin-top:18px"><h2>To discuss</h2><span class="aside">${open.length ? plural(open.length, 'point') : ''}</span></div>
-    ${open.length ? `<div class="list">${open.map(pointRow).join('')}</div>` : `<div style="margin-top:12px">${empty(`Nothing to discuss with ${esc(firstName(p.name))}`, 'Add points as they come up, so nothing is forgotten in the next meeting.')}</div>`}
-    ${done.length ? `<div class="sh" style="margin-top:24px"><h2>Discussed</h2><span class="aside">${done.length}</span></div>
-      <div class="list">${shownDone.map(pointRow).join('')}</div>
-      ${done.length > 5 ? `<button type="button" class="btn ghost sm" data-act="moreDone" style="margin-top:8px">${st.showDone ? 'Show fewer' : `Show all ${done.length}`}</button>` : ''}` : ''}
+    ${open.length ? body : `<div style="margin-top:16px">${empty(`Nothing to discuss with ${firstName(p.name)}`, 'Add points as they come up, so nothing is forgotten in the next meeting.')}</div>`}
+    ${done.length ? `<button type="button" class="more-done" data-act="moreDone" aria-expanded="${st.showDone}" style="margin-top:18px"><span class="ok">${icon('check')}</span>Discussed with ${esc(firstName(p.name))} · ${done.length} · ${st.showDone ? 'Hide' : 'Show'}</button>
+      ${shownDone.length ? `<div class="plist2">${shownDone.map(x => pointRow(x, p.id, today)).join('')}</div>` : ''}` : ''}
   </section>`;
 }
 
 export function render(ctx) {
+  const today = ctx.today;
   const people = listPeople();
-  const allOpen = openPoints();
-  const openBy = g => allOpen.filter(x => { const p = person(x.person_id); return p && p.group === g; }).length;
-  if (!st.group) st.group = ['management', 'auditors', 'team', 'other'].find(g => openBy(g)) || 'management';
+  const open = allOpen();
   const pid = ctx.params && ctx.params[0];
   let sel = pid ? person(pid) : null;
-  if (sel && st.group !== 'all' && sel.group !== st.group) st.group = sel.group;
-  // on the laptop, show someone straight away: the first person in the group with open points
-  if (!sel && ctx.wide && st.group !== 'all') {
-    const g = people.filter(p => p.group === st.group);
-    sel = g.find(p => allOpen.some(x => x.person_id === p.id)) || g[0] || null;
-  }
+  // on the laptop, show someone straight away: the first person with open points
+  const rank = p => ({ management: 0, auditors: 1 }[p.group] ?? 2);
+  if (!sel && ctx.wide) { const ordered = people.slice().sort((a, b) => rank(a) - rank(b)); sel = ordered.find(p => openFor(p.id).length) || ordered[0] || null; }
   st.shown = sel ? sel.id : null;
-  if (st.lastPerson !== st.shown) { st.lastPerson = st.shown; st.showDone = false; st.qa = ''; }
-
-  const segs = `<div class="row-scroll" role="group" aria-label="Group">${SEGS.map(([k, l]) => `<button type="button" class="chip seg" data-act="group" data-v="${k}" aria-pressed="${st.group === k}">${l} <span class="n">${k === 'all' ? allOpen.length : openBy(k)}</span></button>`).join('')}</div>`;
-
-  let left;
-  if (st.group === 'all') {
-    const groups = new Map();
-    for (const x of allOpen.slice().sort(byWaiting)) { if (!groups.has(x.person_id)) groups.set(x.person_id, []); groups.get(x.person_id).push(x); }
-    left = groups.size ? [...groups.entries()].map(([id, xs]) => { const p = person(id); return `<section class="grp"><a class="grp-h lnk" href="#/points/${id}">${p ? avatar(p, 'sm') : ''}${esc(p ? p.name : 'Removed person')} <span class="n">${xs.length}</span>${icon('right')}</a><div class="list">${xs.map(pointRow).join('')}</div></section>`; }).join('')
-      : `<div style="margin-top:16px">${empty('No open points', 'Everything has been discussed.')}</div>`;
-  } else {
-    const inGroup = people.filter(p => p.group === st.group);
-    left = inGroup.length
-      ? `<div class="plist">${inGroup.map(p => personCard(p, sel && sel.id === p.id)).join('')}</div><button type="button" class="btn ghost sm" data-act="addPerson" style="margin-top:10px">${icon('plus')}Add a person to ${GROUPS[st.group]}</button>`
-      : `<div style="margin-top:14px">${empty(`No one in ${GROUPS[st.group]} yet`, st.group === 'auditors' ? 'Add your statutory, internal or GST auditors.' : st.group === 'management' ? 'Add the MD, directors or anyone you report to.' : 'Add the people you meet with.', `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add a person</button>`)}</div>`;
+  if (st.lastPerson !== st.shown) {
+    st.lastPerson = st.shown; st.showDone = false; st.qa = ''; st.pqHigh = false;
+    st.pqDate = sel ? nextDateFor(sel.id, today) : null;
   }
 
-  const sub = `${plural(allOpen.length, 'open point')}${people.length ? ` · ${people.length === 1 ? '1 person' : people.length + ' people'}` : ''}`;
-  const head = pageHead({ title: 'Discussion points', sub, action: `<button type="button" class="hadd" data-act="newPoint" aria-label="New point">${icon('plus')}<span class="hide-phone">New point</span></button>` });
+  // the people list, grouped
+  const q = st.q.trim().toLowerCase();
+  const fits = p => !q || `${p.name} ${p.role || ''}`.toLowerCase().includes(q);
+  const sections = [['management', 'Management'], ['auditors', 'Auditors'], ['team', 'Team and others']];
+  const groupOf = p => (p.group === 'other' ? 'team' : p.group);
+  const left = `<div class="pts-left">
+      <label class="search">${icon('search')}<span class="vh">Find a person</span><input id="pt-q" type="search" value="${esc(st.q)}" placeholder="Find a person" autocomplete="off"></label>
+      ${sections.map(([g, label]) => {
+        const ps = people.filter(p => groupOf(p) === g && fits(p));
+        return ps.length ? `<h2 class="sec">${label}</h2>${ps.map(p => personCard(p, sel && sel.id === p.id, today)).join('')}` : '';
+      }).join('')}
+      ${people.length && !people.some(fits) ? '<p class="hint">No one by that name.</p>' : ''}
+      <button type="button" class="pcard dashed" data-act="addPerson">${icon('plus')}Add person</button>
+    </div>`;
 
+  const todayN = open.filter(x => x.discuss_on === today).length;
+  const nextD = open.map(x => x.discuss_on).filter(d => d && d > today).sort()[0];
+  const subHtml = `${open.length} TO DISCUSS${todayN ? ` · <span style="color:var(--ort)">${todayN} TODAY</span>` : ''}${nextD ? ` · NEXT ${esc(shortDay(nextD).toUpperCase())}` : ''}`;
+  const head = pageHead({ title: 'Points', subHtml, action: `<button type="button" class="hadd" data-act="newPoint" aria-label="Add point">${icon('plus')}<span class="hide-phone">Add point</span></button>` });
+
+  if (!people.length) {
+    return `${head}<div class="page">${empty('Add the people you meet', 'Add your MD, directors, auditors or team. Then keep a list of points for each of them.', `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add a person</button>`)}</div>`;
+  }
   if (!ctx.wide) {
-    if (sel) return `${head}<div class="page narrow">${personPanel(sel, ctx)}</div>`;
-    return `${head}<div class="page narrow"><div class="tools">${segs}</div>${left}</div>`;
+    if (sel) return `<div class="page" style="padding-top:18px">${personPanel(sel, ctx)}</div>`;
+    return `${head}<div class="page">${left}</div>`;
   }
-  const right = sel ? personPanel(sel, ctx) : '';
-  return `${head}<div class="page"><div class="tools">${segs}</div>
-    <div class="pts-cols${st.group === 'all' ? ' one' : ''}"><div class="pts-left">${left}</div>${st.group === 'all' ? '' : `<div class="pts-right">${right}</div>`}</div></div>`;
+  return `${head}<div class="page"><div class="pts-cols">${left}<div style="min-width:0">${sel ? personPanel(sel, ctx) : ''}</div></div></div>`;
 }
 
 export const actions = {
-  group(el) {
-    st.group = el.dataset.v;
-    if (location.hash.split('/').length > 2) { location.hash = '#/points'; return false; }
-    return true;
-  },
   addPerson() {
     openPersonSheet(null, {
-      group: st.group === 'all' ? 'management' : st.group,
+      group: 'management',
       // close first; once the sheet's history step is undone, open the new person's page
       onSaved: p => { window.addEventListener('popstate', () => { location.hash = `#/points/${p.id}`; }, { once: true }); closeSheet(); }
     });
   },
   editPerson(el) { openPersonSheet(el.dataset.id); },
-  newPoint() { openPointSheet(null, { person_id: st.shown || '' }); },
+  newPoint() { openPointSheet(null, { people: st.shown ? [st.shown] : [], discuss_on: st.shown ? st.pqDate : null }); },
   openPoint(el) { openPointSheet(el.dataset.id); },
   moreDone() { st.showDone = !st.showDone; return true; },
+  pqHigh() { st.pqHigh = !st.pqHigh; return true; },
+  pqPeople() {
+    // more than one person: continue in the full sheet with what was typed
+    const text = st.qa.trim();
+    openPointSheet(null, { text, people: st.shown ? [st.shown] : [], discuss_on: st.pqDate, priority: st.pqHigh ? 'high' : null, pickPeople: true });
+  },
+  setDates(el) { openSetDateSheet(el.dataset.pid); },
   tick(el) {
     const x = store.get(el.dataset.id);
-    if (!x) return;
-    const on = x.status !== 'discussed';
-    const undo = setDiscussed(x.id, on);
-    if (on) { navigator.vibrate?.(12); toast('Marked as discussed', { actions: [{ label: 'Add outcome', fn: () => openPointSheet(x.id, {}, true) }, { label: 'Undo', fn: undo }], duration: 7000 }); }
-    else toast('Back on the list', { actionLabel: 'Undo', action: undo });
+    const pid = st.shown;
+    if (!x || !pid) return;
+    const on = isOpenFor(x, pid);
+    const undo = tick(x.id, pid, on);
+    const p = person(pid);
+    if (on) {
+      navigator.vibrate?.(12);
+      const still = peopleOf(store.get(x.id) || x).filter(id => id !== pid && !doneWith(store.get(x.id) || x)[id]);
+      const msg = still.length ? `Discussed with ${p ? firstName(p.name) : 'them'} · still open with ${namesLabel(still)}` : `Discussed with ${p ? firstName(p.name) : 'them'}`;
+      toast(msg, { actions: [{ label: 'Add outcome', fn: () => openPointSheet(x.id, {}, true) }, { label: 'Undo', fn: undo }], duration: 7000 });
+    } else toast('Back on the list', { actionLabel: 'Undo', action: undo });
   },
   async share(el) {
     const p = person(el.dataset.id);
@@ -149,77 +204,158 @@ export const actions = {
   }
 };
 
-export function onInput(e) { if (e.target.id === 'pq-in') st.qa = e.target.value; }
+let qTimer = null;
+export function onInput(e, ctx) {
+  if (e.target.id === 'pq-in') st.qa = e.target.value;
+  if (e.target.id === 'pt-q') {
+    st.q = e.target.value;
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => ctx.render(), 120);
+  }
+}
+
+export function onChange(e, ctx) {
+  const t = e.target;
+  if (t.id === 'pq-date') {
+    if (t.value !== '__pick') { st.pqDate = t.value || null; return; }
+    t.value = st.pqDate || '';
+    const pick = document.getElementById('pq-pick');
+    try { pick.showPicker(); }
+    catch { openPointSheet(null, { text: st.qa.trim(), people: st.shown ? [st.shown] : [], discuss_on: st.pqDate, priority: st.pqHigh ? 'high' : null }); }
+    return;
+  }
+  if (t.id === 'pq-pick' && t.value) { st.pqDate = t.value; ctx.render(); }
+}
 
 export function onSubmit(e) {
   if (e.target.dataset.form !== 'pq') return;
   const pid = e.target.dataset.pid;
   let text = st.qa.trim();
   if (!pid || !text) { document.getElementById('pq-in')?.focus(); return; }
-  let priority = null;
+  let priority = st.pqHigh ? 'high' : null;
   if (/^!+\s*/.test(text)) { priority = 'high'; text = text.replace(/^!+\s*/, ''); }
   if (/\s!(high|imp|important)?$/i.test(text)) { priority = 'high'; text = text.replace(/\s!(high|imp|important)?$/i, ''); }
   if (!text) return;
-  st.qa = '';
-  const r = store.create('point', { person_id: pid, text, priority, status: 'open', raised_on: todayYmd(), discussed_on: null, outcome: '' });
-  toast('Point added', { actionLabel: 'Undo', action: () => store.remove(r.id) });
+  st.qa = ''; st.pqHigh = false;
+  const today = todayYmd();
+  const r = store.create('point', { text, people: [pid], person_id: pid, priority, discuss_on: st.pqDate || null, remind: !!st.pqDate, discussed_with: {}, status: 'open', raised_on: today, discussed_on: null, outcome: '' });
+  toast(st.pqDate ? `Point added · ${st.pqDate === today ? 'today' : shortDay(st.pqDate)}` : 'Point added', { actionLabel: 'Undo', action: () => store.remove(r.id) });
 }
 
-// ---------- point sheet ----------
+// ---------- set a date for all undated points of one person ----------
+function openSetDateSheet(pid) {
+  const p = person(pid);
+  if (!p) return;
+  const today = todayYmd();
+  const xs = openFor(pid).filter(x => !x.discuss_on);
+  if (!xs.length) return;
+  const html = `
+  <div class="sh-top"><div><h2>Set a date</h2><div class="sub">${plural(xs.length, 'point')} with ${esc(p.name)} have no date yet</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+  <div class="tf">
+    <div class="chips-row">${[[today, 'Today'], [addDays(today, 1), 'Tomorrow'], [addDays(today, 2), shortDay(addDays(today, 2))], [addDays(today, 3), shortDay(addDays(today, 3))]].map(([d, l]) => `<button type="button" class="chip" data-s="d" data-v="${d}">${esc(l)}</button>`).join('')}</div>
+    <label class="fl"><span>Or pick a date</span><input class="inp" type="date" data-s="pick" min="${today}"></label>
+    <label class="switch"><span>Remind me at 9:00 AM that day</span><input type="checkbox" data-s="rem" checked></label>
+    <div class="sh-acts"><span class="sp"></span><button type="button" class="btn" data-s="close">Cancel</button><button type="button" class="btn primary" data-s="ok" disabled>Set date</button></div>
+  </div>`;
+  openSheet(html, {
+    label: 'Set a date',
+    onMount(el) {
+      let day = null;
+      const ok = el.querySelector('[data-s="ok"]');
+      const pick = el.querySelector('[data-s="pick"]');
+      const mark = () => { el.querySelectorAll('[data-s="d"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === day))); ok.disabled = !day; ok.textContent = day ? `Set ${shortDay(day)}` : 'Set date'; };
+      el.querySelectorAll('[data-s="d"]').forEach(b => b.addEventListener('click', () => { day = b.dataset.v; pick.value = ''; mark(); }));
+      pick.addEventListener('change', () => { day = pick.value || null; mark(); });
+      mark();
+      ok.addEventListener('click', () => {
+        if (!day) return;
+        const rem = el.querySelector('[data-s="rem"]').checked;
+        const snaps = xs.map(x => store.snapshot(x.id));
+        xs.forEach(x => store.update(x.id, { discuss_on: day, remind: rem }));
+        closeSheet();
+        toast(`${plural(xs.length, 'point')} set for ${fmtDate(day)}`, { actionLabel: 'Undo', action: () => snaps.forEach(s => store.restore(s)) });
+      });
+    }
+  });
+}
+
+// ---------- the point sheet: new or edit ----------
 export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = null) {
   const x = id ? store.get(id) : null;
   if (id && !x) return;
   const today = todayYmd();
-  const base = { text: '', person_id: defaults.person_id || '', priority: null, status: 'open', raised_on: today, discussed_on: null, outcome: '' };
-  const v = draft ? { ...(x || base), ...draft } : (x ? { ...x } : base);
-  const p0 = person(v.person_id);
+  const base = { text: defaults.text || '', people: defaults.people || [], priority: defaults.priority || null, discuss_on: defaults.discuss_on || null, remind: true, outcome: '' };
+  const v = draft ? { ...(x || base), ...draft } : (x ? { ...x, people: peopleOf(x) } : base);
+  const dw = x ? { ...doneWith(x) } : {};
+  if (draft && draft.dw) Object.assign(dw, draft.dw);
+  const all = listPeople();
+  const chosen = new Set(v.people);
+  const sel = shortDay;
+  // date chips: today, tomorrow, and any upcoming dates already in use
+  const used = [...new Set(allOpen().map(p => p.discuss_on).filter(d => d && d > addDays(today, 1)))].sort().slice(0, 2);
+  const dates = [[today, 'Today'], [addDays(today, 1), 'Tomorrow'], ...used.map(d => [d, `${sel(d)} ${MON_S[parseYmd(d).getMonth()]}`])];
+  const peopleChips = GROUP_ORDER.map(g => {
+    const ps = all.filter(p => p.group === g);
+    return ps.length ? `<span class="pgroup-l">${GROUPS[g].toUpperCase()}</span>${ps.map(p => `<button type="button" class="pchip" data-s="p" data-v="${p.id}" aria-pressed="${chosen.has(p.id)}">${avatar(p, 'sm')}${esc(p.name)}</button>`).join('')}` : '';
+  }).join('');
   const html = `
   <form class="tf" novalidate>
-    <div class="sh-top" style="margin-bottom:0"><h2>${x ? 'Discussion point' : 'New point'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+    <div class="sh-top" style="margin-bottom:0"><h2>${x ? 'Point' : 'New point'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
     <label class="fl"><span>Point</span><textarea class="inp" name="text" id="ptf-text" rows="3" placeholder="What do you want to raise?">${esc(v.text)}</textarea></label>
-    <label class="fl"><span>With</span><select class="inp" name="person_id"><option value="">Choose a person</option>${personOptions(v.person_id, p0 ? p0.group : 'management')}<option value="__add">+ Add a person…</option></select></label>
-    <div class="grid2">
-      <div class="fl"><span id="ptf-pl">Importance</span><div class="segc" role="radiogroup" aria-labelledby="ptf-pl"><label><input type="radio" name="priority" value="" ${v.priority !== 'high' ? 'checked' : ''}><span>Normal</span></label><label><input type="radio" name="priority" value="high" ${v.priority === 'high' ? 'checked' : ''}><span>Important</span></label></div></div>
-      <div class="fl"><span id="ptf-sl">Status</span><div class="segc" role="radiogroup" aria-labelledby="ptf-sl"><label><input type="radio" name="status" value="open" ${v.status !== 'discussed' ? 'checked' : ''}><span>Open</span></label><label><input type="radio" name="status" value="discussed" ${v.status === 'discussed' ? 'checked' : ''}><span>Discussed</span></label></div></div>
+    <div class="fl"><span id="ptf-wl">Discuss with</span><div class="pchips" role="group" aria-labelledby="ptf-wl">${peopleChips}<button type="button" class="pchip add" data-s="addp">${icon('plus')}Add person</button></div></div>
+    <div class="fl"><span id="ptf-dl">Discuss on</span>
+      <div class="chips-row" role="group" aria-labelledby="ptf-dl">${dates.map(([d, l]) => `<button type="button" class="chip" data-s="d" data-v="${d}" aria-pressed="${v.discuss_on === d}">${esc(l)}</button>`).join('')}<button type="button" class="chip" data-s="d" data-v="" aria-pressed="${!v.discuss_on}">No date</button></div>
+      <input class="inp" type="date" name="discuss_on" value="${v.discuss_on || ''}" aria-label="Or pick a date">
     </div>
-    <div class="grid2">
-      <label class="fl"><span>Added on</span><input class="inp" type="date" name="raised_on" value="${v.raised_on || today}"></label>
-      <label class="fl" data-s="dwrap" ${v.status === 'discussed' ? '' : 'hidden'}><span>Discussed on</span><input class="inp" type="date" name="discussed_on" value="${v.discussed_on || today}"></label>
-    </div>
-    <label class="fl" data-s="owrap" ${v.status === 'discussed' ? '' : 'hidden'}><span>Outcome</span><textarea class="inp" name="outcome" id="ptf-out" rows="2" placeholder="What was decided?">${esc(v.outcome || '')}</textarea></label>
+    <div class="fl"><span id="ptf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="ptf-pl"><label><input type="radio" name="priority" value="high" ${v.priority === 'high' ? 'checked' : ''}><span>High</span></label><label><input type="radio" name="priority" value="" ${v.priority !== 'high' ? 'checked' : ''}><span>Normal</span></label></div></div>
+    <label class="switch" data-s="remw"><span>Remind me at 9:00 AM that day</span><input type="checkbox" name="remind" ${v.remind !== false ? 'checked' : ''}></label>
+    ${x ? `<div class="fl"><span>Discussed</span><div data-s="dlist" style="display:flex;flex-direction:column;gap:8px"></div></div>
+    <label class="fl" data-s="owrap"><span>Outcome</span><textarea class="inp" name="outcome" id="ptf-out" rows="2" placeholder="What was decided?">${esc(v.outcome || '')}</textarea></label>` : ''}
+    <div class="note">${icon('info')}<span>It shows in each person’s list. Tick it there once you have discussed it with that person.</span></div>
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">
       ${x ? `<button type="button" class="btn danger" data-s="delete">${icon('trash')}Delete</button><button type="button" class="btn" data-s="task">${icon('tasks')}Make a task</button>` : ''}
       <span class="sp"></span>
       <button type="button" class="btn" data-s="close">Cancel</button>
-      <button type="submit" class="btn primary">${x ? 'Save' : 'Add point'}</button>
+      <button type="submit" class="btn primary" data-s="save">${x ? 'Save' : 'Add point'}</button>
     </div>
   </form>`;
   openSheet(html, {
-    label: x ? 'Discussion point' : 'New point',
-    focus: focusOutcome ? '#ptf-out' : (x ? null : '#ptf-text'),
+    label: x ? 'Point' : 'New point',
+    focus: focusOutcome ? '#ptf-out' : (x ? null : (defaults.pickPeople && v.text ? null : '#ptf-text')),
     onMount(el) {
       const form = el.querySelector('form');
       const f = form.elements;
       const err = el.querySelector('[data-s="err"]');
+      const save = el.querySelector('[data-s="save"]');
+      const dlist = el.querySelector('[data-s="dlist"]');
       const read = () => ({
-        text: f.text.value.trim(), person_id: f.person_id.value === '__add' ? '' : f.person_id.value,
+        text: f.text.value.trim(), people: [...chosen],
         priority: (form.querySelector('[name="priority"]:checked') || {}).value || null,
-        status: (form.querySelector('[name="status"]:checked') || {}).value || 'open',
-        raised_on: f.raised_on.value || today, discussed_on: f.discussed_on.value || today, outcome: f.outcome.value.trim()
+        discuss_on: f.discuss_on.value || null, remind: f.remind.checked,
+        outcome: f.outcome ? f.outcome.value.trim() : (x ? x.outcome || '' : ''), dw
       });
-      form.querySelectorAll('[name="status"]').forEach(r => r.addEventListener('change', () => {
-        const on = (form.querySelector('[name="status"]:checked') || {}).value === 'discussed';
-        el.querySelector('[data-s="dwrap"]').hidden = !on;
-        el.querySelector('[data-s="owrap"]').hidden = !on;
-      }));
-      f.person_id.addEventListener('change', () => {
-        if (f.person_id.value !== '__add') return;
+      const refresh = () => {
+        el.querySelectorAll('[data-s="p"]').forEach(b => b.setAttribute('aria-pressed', String(chosen.has(b.dataset.v))));
+        el.querySelectorAll('[data-s="d"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === (f.discuss_on.value || ''))));
+        const hasDate = !!f.discuss_on.value;
+        el.querySelector('[data-s="remw"]').hidden = !hasDate;
+        if (!x) save.textContent = chosen.size > 1 ? `Add for ${chosen.size} people` : 'Add point';
+        if (dlist) {
+          dlist.innerHTML = [...chosen].map(pid => { const p = person(pid); return `<label class="chk-line"><input type="checkbox" data-s="dw" data-v="${pid}" ${dw[pid] ? 'checked' : ''}><span>${esc(p ? p.name : 'Removed person')}${dw[pid] ? ` · ${esc(fmtDate(dw[pid]))}` : ''}</span></label>`; }).join('') || '<span class="hint" style="margin:0">Choose who to discuss it with.</span>';
+          dlist.querySelectorAll('[data-s="dw"]').forEach(c => c.addEventListener('change', () => { if (c.checked) dw[c.dataset.v] = today; else delete dw[c.dataset.v]; refresh(); }));
+        }
+      };
+      el.querySelectorAll('[data-s="p"]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.v; if (chosen.has(k)) chosen.delete(k); else chosen.add(k); refresh(); }));
+      el.querySelectorAll('[data-s="d"]').forEach(b => b.addEventListener('click', () => { f.discuss_on.value = b.dataset.v; refresh(); }));
+      f.discuss_on.addEventListener('change', refresh);
+      el.querySelector('[data-s="addp"]').addEventListener('click', () => {
         const d = read();
-        const back = extra => { openPointSheet(id, defaults, false, { ...d, ...extra }); };
-        openPersonSheet(null, { group: 'management', onSaved: p => back({ person_id: p.id }), onCancel: () => back({}) });
+        const back = extra => openPointSheet(id, defaults, false, { ...d, ...extra });
+        openPersonSheet(null, { group: 'management', onSaved: p => back({ people: [...d.people, p.id] }), onCancel: () => back({}) });
       });
       f.text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+      refresh();
       const del = el.querySelector('[data-s="delete"]');
       if (del) del.addEventListener('click', () => {
         const snap = store.snapshot(x.id);
@@ -228,18 +364,26 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
         toast('Point deleted', { actionLabel: 'Undo', action: () => store.restore(snap) });
       });
       const mk = el.querySelector('[data-s="task"]');
-      if (mk) mk.addEventListener('click', () => openTaskSheet(null, { title: read().text || x.text, due_date: today }));
+      if (mk) mk.addEventListener('click', () => openTaskSheet(null, { title: read().text || x.text, due_date: f.discuss_on.value || today }));
       form.addEventListener('submit', e => {
         e.preventDefault();
         const d = read();
         if (!d.text) { err.textContent = 'Please type the point.'; err.hidden = false; f.text.focus(); return; }
-        if (!d.person_id) { err.textContent = 'Choose who to discuss it with.'; err.hidden = false; f.person_id.focus(); return; }
-        const fields = { ...d, discussed_on: d.status === 'discussed' ? d.discussed_on : null, outcome: d.status === 'discussed' ? d.outcome : (x ? x.outcome || '' : '') };
+        if (!d.people.length) { err.textContent = 'Choose who to discuss it with.'; err.hidden = false; return; }
+        const keep = {};
+        for (const pid of d.people) if (dw[pid]) keep[pid] = dw[pid];
+        const allDone = d.people.every(pid => keep[pid]);
+        const fields = {
+          text: d.text, people: d.people, person_id: d.people[0], priority: d.priority,
+          discuss_on: d.discuss_on, remind: !!d.discuss_on && d.remind,
+          discussed_with: keep, status: allDone ? 'discussed' : 'open', discussed_on: allDone ? Object.values(keep).sort().pop() : null,
+          outcome: d.outcome
+        };
         if (x) { store.update(x.id, fields); toast('Saved'); }
         else {
-          const r = store.create('point', fields);
-          const p = person(r.person_id);
-          toast(`Point added for ${p ? p.name : 'them'}`, { actionLabel: 'Undo', action: () => store.remove(r.id) });
+          const r = store.create('point', { ...fields, raised_on: today });
+          toast(`Point added for ${namesLabel(d.people)}`, { actionLabel: 'Undo', action: () => store.remove(r.id) });
+          st.qa = '';
         }
         closeSheet();
       });

@@ -9,23 +9,25 @@ import { openTaskSheet } from '../sheets.js';
 import { maybeAsk } from '../reminders.js';
 import { excelToText } from '../xlsx.js';
 import { person } from '../people.js';
+import { pointDaysBetween, namesLabel } from '../pointsdata.js';
 import { openWorkSheet, isLate } from './team.js';
 import { renewalsBetween, openFacility } from './facilities.js';
 import { emisBetween, openLoan } from './loans.js';
 import { openVisitSheet, visitTitle } from './claims.js';
 
 export const SRC = {
-  holiday: ['Holidays', '#B42318', '#FDE8E7'],
-  event: ['Events', '#12805C', '#E3F5EC'],
-  task: ['My tasks', '#0155AE', '#E6EEF9'],
-  work: ['Work due', '#5B3FC4', '#EEEAFB'],
-  renewal: ['Renewals', '#9A5800', '#FBF0DF'],
-  emi: ['EMIs', '#B42350', '#FBE7EE'],
-  visit: ['Visits', '#086C62', '#E2F3F1']
+  holiday: ['Holidays', 'var(--red)', 'var(--red-s)'],
+  event: ['Events', 'var(--grn)', 'var(--grn-s)'],
+  task: ['To do', 'var(--or)', 'var(--or-s)'],
+  work: ['Team work', 'var(--blu)', 'var(--blu-s)'],
+  points: ['Points', 'var(--pur)', 'var(--pur-s)'],
+  renewal: ['Renewals', 'var(--amb)', 'var(--amb-s)'],
+  emi: ['EMIs', 'var(--rose)', 'var(--rose-s)'],
+  visit: ['Visits', 'var(--teal)', 'var(--teal-s)']
 };
 export const EVENT_COLORS = {
-  green: ['#12805C', '#E3F5EC'], blue: ['#0155AE', '#E6EEF9'], violet: ['#5B3FC4', '#EEEAFB'], teal: ['#086C62', '#E2F3F1'],
-  amber: ['#9A5800', '#FBF0DF'], rose: ['#B42350', '#FBE7EE'], slate: ['#3D4757', '#EEF2F7']
+  green: ['var(--grn)', 'var(--grn-s)'], blue: ['var(--blu)', 'var(--blu-s)'], violet: ['var(--pur)', 'var(--pur-s)'], teal: ['var(--teal)', 'var(--teal-s)'],
+  amber: ['var(--amb)', 'var(--amb-s)'], rose: ['var(--rose)', 'var(--rose-s)'], slate: ['var(--slate)', 'var(--slate-s)']
 };
 const EV_REMIND = [['none', 'No reminder'], ['at', 'At the time'], ['m15', '15 minutes before'], ['h1', '1 hour before'], ['d1', 'The day before']];
 
@@ -39,7 +41,7 @@ export function itemsBetween(a, b, today = todayYmd()) {
   const out = [];
   const inR = d => d && d >= a && d <= b;
   for (const h of store.list('holiday')) if (inR(h.date)) out.push({ src: 'holiday', date: h.date, id: h.id, title: h.name, sub: h.note || 'Holiday' });
-  for (const e of store.list('event')) if (inR(e.date)) {
+  for (const e of store.list('event')) if (inR(e.date) && e.auto !== 'points') {
     const c = EVENT_COLORS[e.color] || EVENT_COLORS.green;
     out.push({ src: 'event', date: e.date, id: e.id, time: e.time, title: e.title, sub: [e.end_time ? `until ${fmtTime(e.end_time)}` : '', e.place || '', (e.notes || '').split('\n')[0]].filter(Boolean).join(' · ') || 'Event', fg: c[0], bg: c[1] });
   }
@@ -52,7 +54,8 @@ export function itemsBetween(a, b, today = todayYmd()) {
   for (const r of renewalsBetween(a, b)) out.push({ src: 'renewal', date: r.date, id: r.rec.id, title: r.title, sub: r.sub });
   for (const e of emisBetween(a, b)) out.push({ src: 'emi', date: e.date, id: e.rec.id, title: e.title, sub: e.sub });
   for (const v of store.list('visit')) if (inR(v.date)) out.push({ src: 'visit', date: v.date, id: v.id, title: visitTitle(v), sub: v.purpose || 'Branch visit' });
-  const rank = { holiday: 0, event: 1, renewal: 2, emi: 3, work: 4, visit: 5, task: 6 };
+  for (const d of pointDaysBetween(a, b)) out.push({ src: 'points', date: d.date, id: d.people[0] || '', time: d.remind ? '09:00' : null, title: `Points with ${namesLabel(d.people)}`, sub: `Discuss ${d.count === 1 ? '1 point' : d.count + ' points'}${d.date < today ? ' · overdue' : ''}` });
+  const rank = { holiday: 0, event: 1, renewal: 2, emi: 3, work: 4, points: 5, visit: 6, task: 7 };
   return out.sort((x, y) => x.date.localeCompare(y.date) || rank[x.src] - rank[y.src] || (x.time ? 1 : 0) - (y.time ? 1 : 0) || (x.time || '').localeCompare(y.time || ''));
 }
 
@@ -80,7 +83,7 @@ function cell(d, items, ctx) {
 function agendaRow(it, today) {
   if (it.src === 'task') return taskRow(it.task, { mode: 'time', today });
   const [fg, bg] = colorOf(it);
-  const kind = { holiday: 'Holiday', event: 'Event', work: 'Work due', renewal: 'Renewal', emi: 'EMI', visit: 'Visit' }[it.src];
+  const kind = { holiday: 'Holiday', event: 'Event', work: 'Work due', points: 'Points', renewal: 'Renewal', emi: 'EMI', visit: 'Visit' }[it.src];
   return `<button type="button" class="ag" data-act="openItem" data-src="${it.src}" data-id="${it.id}" style="--c:${fg};--b:${bg}">
     <span class="ag-k">${it.time ? esc(fmtTime(it.time)) : esc(kind)}</span>
     <span class="ag-tx"><b>${esc(it.title)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${icon('right')}</button>`;
@@ -138,7 +141,7 @@ export function render(ctx) {
       <div class="stack">
         <section aria-label="Month">
           <div class="wk-head">
-            <span class="wk-title cal-title">${MON_L[fd.getMonth()]} ${fd.getFullYear()}</span>
+            <span class="cal-title">${MON_L[fd.getMonth()]} ${fd.getFullYear()}</span>
             <span class="wk-nav">
               ${!isThisMonth || st.sel !== today ? '<button type="button" class="btn sm" data-act="goToday">Today</button>' : ''}
               <button type="button" class="btn sm hide-phone" data-act="holidays">${icon('flag')}Holidays</button>
@@ -167,7 +170,7 @@ function openAddChooser() {
   const html = `
   <div class="sh-top"><div><h2>Add to ${esc(fmtDate(d))}</h2><div class="sub">Pick what to add</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
   <div class="opts">
-    <button type="button" class="opt" data-s="o" data-v="task"><span class="opt-l"><span class="tile t-blue">${icon('tasks')}</span>Task</span><small>a to-do with a reminder</small></button>
+    <button type="button" class="opt" data-s="o" data-v="task"><span class="opt-l"><span class="tile t-blue">${icon('tasks')}</span>Task</span><small>goes into To do</small></button>
     <button type="button" class="opt" data-s="o" data-v="event"><span class="opt-l"><span class="tile t-green">${icon('calendar')}</span>Event or meeting</span><small>with a time</small></button>
     <button type="button" class="opt" data-s="o" data-v="holiday"><span class="opt-l"><span class="tile t-rose">${icon('flag')}</span>Holiday</span><small>office closed</small></button>
     <button type="button" class="opt" data-s="o" data-v="visit"><span class="opt-l"><span class="tile t-teal">${icon('pin')}</span>Branch visit</span><small>goes into claims</small></button>
@@ -211,7 +214,8 @@ export const actions = {
       work: () => openWorkSheet(id),
       renewal: () => openFacility(id),
       emi: () => openLoan(id),
-      visit: () => openVisitSheet(id)
+      visit: () => openVisitSheet(id),
+      points: () => { location.hash = id ? `#/points/${id}` : '#/points'; }
     }[el.dataset.src] || (() => {}))();
   }
 };

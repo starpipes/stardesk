@@ -1,31 +1,49 @@
 // Shared pieces of markup.
-import { esc, icon, BGSTAR } from './ui.js';
-import { fmtTime, ago } from './dates.js';
-import { PRIO, REPEAT, isOverdue, reminderLabel, lateLabel, whenLabel } from './tasks.js';
+import { esc, icon } from './ui.js';
+import { fmtTime, ago, parseYmd, DOW_S } from './dates.js';
+import { REPEAT, isOverdue, reminderLabel, sourceOf } from './tasks.js';
 
-// mode: 'plan' (time column on the left), 'date' (date in the details), 'time' (time in the details)
+// The time (or date) on the right of a row, in big type.
+function rightCol(t, mode, late) {
+  if (mode === 'date' && t.due_date) {
+    const d = parseYmd(t.due_date);
+    return `<span class="tw date${late ? ' late' : ''}">${DOW_S[d.getDay()].toUpperCase()} ${d.getDate()}${t.due_time ? `<small>${esc(fmtTime(t.due_time))}</small>` : ''}</span>`;
+  }
+  if (t.due_time) {
+    const [hm, ap] = fmtTime(t.due_time).split(' ');
+    return `<span class="tw${late && !t.done ? ' late' : t.priority === 'high' ? ' hi' : ''}">${hm}<small>${ap || ''}</small></span>`;
+  }
+  if (mode === 'none' || !t.due_date) return '';
+  return '<span class="tw any">ANY<br>TIME</span>';
+}
+
+// One task. mode: 'plan' or 'time' (time on the right), 'date' (date on the right), 'none'.
 export function taskRow(t, { mode = 'date', today } = {}) {
   const done = !!t.done;
   const late = isOverdue(t, today);
-  let col = '';
-  if (mode === 'plan') {
-    if (t.due_time) {
-      const [hm, ap] = fmtTime(t.due_time).split(' ');
-      col = `<div class="tcol"><b>${hm}</b><small>${ap}</small></div>`;
-    } else col = '<div class="tcol any"><small>Any<br>time</small></div>';
-  }
+  const team = sourceOf(t) === 'team';
+  const high = t.priority === 'high';
   const meta = [];
-  if (mode === 'date') meta.push(whenLabel(t));
-  if (mode === 'time' && t.due_time) meta.push(fmtTime(t.due_time));
-  if (t.category) meta.push(t.category);
+  if (team) meta.push('From Team work');
+  if (t.category && !team) meta.push(t.category);
   if (t.notes) { const n = t.notes.split('\n')[0]; meta.push(n.length > 70 ? n.slice(0, 68) + '…' : n); }
+  const inlParts = [];
+  if (high && !done) inlParts.push('<span class="tagi high">High</span>');
+  if (team) inlParts.push('<span class="tagi team">Team</span>');
+  const inl = inlParts.map((s, i) => s.replace('</span>', (i < inlParts.length - 1 || meta.length) ? ' · </span>' : '</span>')).join('');
   const pills = [];
-  if (late) pills.push(`<span class="pl pl-late">${icon('clock')}${esc(lateLabel(t, today))}</span>`);
   if (t.remind_at && !done) pills.push(`<span class="pl pl-rem">${icon('bell')}${esc(reminderLabel(t))}</span>`);
   if (t.repeat && t.repeat !== 'none') pills.push(`<span class="pl pl-rep">${icon('repeat')}${esc(REPEAT[t.repeat])}</span>`);
-  const tag = t.priority ? `<span class="tag ${t.priority}">${PRIO[t.priority]}</span>` : '';
+  const tags = `${team ? '<span class="tag team">Team</span>' : ''}${high && !done ? '<span class="tag high">High</span>' : ''}`;
   const title = esc(t.title);
-  return `<div class="trow${done ? ' is-done' : ''}">${col}<div class="sw"><div class="sw-bg" aria-hidden="true"><span class="sw-l">${icon('check')}${done ? 'Not done' : 'Done'}</span><span class="sw-r">Remind later${icon('clock')}</span></div><div class="sw-card" data-swipe="${t.id}"><button type="button" class="chk${t.priority === 'high' ? ' p-high' : ''}" data-act="toggle" data-id="${t.id}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${title}"><span>${icon('check')}</span></button><button type="button" class="tb" data-act="edit" data-id="${t.id}"><span class="tt">${title}</span>${meta.length ? `<span class="tm">${esc(meta.join(' · '))}</span>` : ''}${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}</button>${tag}<button type="button" class="snz" data-act="snooze" data-id="${t.id}" aria-label="Remind me later: ${title}" title="Remind me later">${icon('clock')}</button></div></div></div>`;
+  return `<div class="trow${done ? ' is-done' : ''}"><div class="sw"><div class="sw-bg" aria-hidden="true"><span class="sw-l">${icon('check')}${done ? 'Not done' : 'Done'}</span><span class="sw-r">Remind later${icon('clock')}</span></div><div class="sw-card" data-swipe="${t.id}"><button type="button" class="chk${high ? ' p-high' : ''}${late && !done ? ' late' : ''}" data-act="toggle" data-id="${t.id}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${title}"><span>${icon('check')}</span></button><button type="button" class="tb" data-act="edit" data-id="${t.id}"><span class="tt">${title}</span>${meta.length || inl ? `<span class="tm">${inl}${esc(meta.join(' · '))}</span>` : ''}${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}</button>${tags}${rightCol(t, mode, late)}<button type="button" class="snz" data-act="snooze" data-id="${t.id}" aria-label="Remind me later: ${title}" title="Remind me later">${icon('clock')}</button></div></div></div>`;
+}
+
+// A row for points set for a day: not a task, it opens the points list.
+export function pointsRow(d, { names, href, mode = 'time', late = false } = {}) {
+  const dd = parseYmd(d.date);
+  const right = mode === 'date' ? `<span class="tw date${late ? ' late' : ''}">${DOW_S[dd.getDay()].toUpperCase()} ${dd.getDate()}</span>` : (d.remind ? '<span class="tw">9:00<small>AM</small></span>' : '<span class="tw any">ANY<br>TIME</span>');
+  return `<div class="trow prow-link"><div class="sw-card"><button type="button" class="chk" data-act="goto" data-href="${href}" aria-label="Open the points for ${esc(names)}"><span>${icon('chat')}</span></button><button type="button" class="tb" data-act="goto" data-href="${href}"><span class="tt">Discuss with ${esc(names)}</span><span class="tm"><span class="tagi pts">Points · </span>${d.count === 1 ? '1 point' : d.count + ' points'} to discuss · opens the list</span></button><span class="tag pts">Points</span>${d.high ? '<span class="tag high">High</span>' : ''}${right}</div></div>`;
 }
 
 export function syncInfo(s) {
@@ -39,8 +57,15 @@ export function syncInfo(s) {
   }
 }
 
-export function pageHead({ title, sub = '', action = '' }) {
-  return `<header class="hero compact">${BGSTAR}<div class="hero-row"><div><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>${action}</div></header>`;
+// Big page title with an orange full stop. subHtml is trusted markup; sub is plain text.
+export function pageHead({ title, sub = '', subHtml = '', action = '' }) {
+  const s = subHtml || (sub ? esc(sub) : '');
+  return `<header class="ph"><div class="ph-l"><h1>${esc(title)}<i>.</i></h1>${s ? `<div class="sub">${s}</div>` : ''}</div>${action}</header>`;
+}
+
+// Finance has two screens: a switch between them.
+export function financeTabs(active) {
+  return `<nav class="segs fin-tabs" aria-label="Finance"><a href="#/facilities" ${active === 'facilities' ? 'aria-current="page"' : ''}>Facilities</a><a href="#/loans" ${active === 'loans' ? 'aria-current="page"' : ''}>Term loans</a></nav>`;
 }
 
 export function empty(title, text, btn = '') {

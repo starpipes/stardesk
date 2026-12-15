@@ -3,19 +3,19 @@
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
 import { todayYmd, addDays, addMonths, diffDays, dm, dmy, plural } from '../dates.js';
-import { pageHead, empty } from '../components.js';
+import { pageHead, empty, financeTabs } from '../components.js';
 import { fmtINR, fmtShort, parseAmount, amountInput } from '../money.js';
 import { syncLinked, removeLinked, undoable } from '../links.js';
 import { docsHTML, mountDocs, purge, open as openDoc, fmtSize } from '../files.js';
 
 export const FTYPES = {
-  CC: ['Cash credit', '#0155AE', '#E6EEF9'],
-  OD: ['Overdraft', '#086C62', '#E2F3F1'],
-  LC: ['Letter of credit', '#5B3FC4', '#EEEAFB'],
-  BG: ['Bank guarantee', '#9A5800', '#FBF0DF'],
-  WCDL: ['Working capital loan', '#B42350', '#FBE7EE'],
-  BD: ['Bill discounting', '#12805C', '#E3F5EC'],
-  OTHER: ['Other', '#3D4757', '#EEF2F7']
+  CC: ['Cash credit', 'var(--blu)', 'var(--blu-s)'],
+  OD: ['Overdraft', 'var(--teal)', 'var(--teal-s)'],
+  LC: ['Letter of credit', 'var(--pur)', 'var(--pur-s)'],
+  BG: ['Bank guarantee', 'var(--amb)', 'var(--amb-s)'],
+  WCDL: ['Working capital loan', 'var(--rose)', 'var(--rose-s)'],
+  BD: ['Bill discounting', 'var(--grn)', 'var(--grn-s)'],
+  OTHER: ['Other', 'var(--slate)', 'var(--slate-s)']
 };
 export const BANKS = ['State Bank of India', 'Federal Bank', 'South Indian Bank', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Canara Bank', 'Union Bank of India', 'Bank of Baroda', 'Indian Bank', 'Indian Overseas Bank', 'Kotak Mahindra Bank', 'IDBI Bank', 'CSB Bank', 'Dhanlaxmi Bank', 'ESAF Small Finance Bank', 'Kerala Gramin Bank', 'SIDBI', 'Kerala Financial Corporation', 'KSIDC', 'Tata Capital', 'Bajaj Finance'];
 const REMIND_DAYS = [15, 30, 45, 60, 90];
@@ -29,10 +29,10 @@ export function renewalTag(f, today = todayYmd()) {
   if (!f.renewal_date) return null;
   const n = diffDays(today, f.renewal_date);
   const days = f.remind_days || 30;
-  if (n < 0) return [`Renewal overdue ${-n}d`, '#B42318', '#FDE8E7', 'late'];
-  if (n === 0) return ['Renews today', '#9A5800', '#FBF0DF', 'soon'];
-  if (n <= days) return [`Renews in ${plural(n, 'day')}`, '#9A5800', '#FBF0DF', 'soon'];
-  return [`Renews ${dm(f.renewal_date)}`, '#3D4757', '#EEF2F7', 'later'];
+  if (n < 0) return [`Renewal overdue ${-n}d`, 'var(--red)', 'var(--red-s)', 'late'];
+  if (n === 0) return ['Renews today', 'var(--amb)', 'var(--amb-s)', 'soon'];
+  if (n <= days) return [`Renews in ${plural(n, 'day')}`, 'var(--amb)', 'var(--amb-s)', 'soon'];
+  return [`Renews ${dm(f.renewal_date)}`, 'var(--slate)', 'var(--slate-s)', 'later'];
 }
 const rtag = t => (t ? `<span class="dtag" style="background:${t[2]};color:${t[1]}">${esc(t[0])}</span>` : '');
 
@@ -120,7 +120,8 @@ export function render(ctx) {
   return `
   ${pageHead({ title: 'Facilities', sub, action: `<button type="button" class="hadd" data-act="newFac" aria-label="Add facility">${icon('plus')}<span class="hide-phone">Add facility</span></button>` })}
   <div class="page narrow">
-    <div class="tools">${tabs}</div>
+    ${financeTabs('facilities')}
+    <div class="tools" style="margin-top:14px">${tabs}</div>
     ${body}
   </div>`;
 }

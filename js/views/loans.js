@@ -3,7 +3,7 @@
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet } from '../ui.js';
 import { todayYmd, addDays, addMonths, diffDays, parseYmd, dm, dmy, plural, MON_S } from '../dates.js';
-import { pageHead, empty } from '../components.js';
+import { pageHead, empty, financeTabs } from '../components.js';
 import { fmtINR, fmtShort, parseAmount, amountInput } from '../money.js';
 import { syncLinked, linkedTasks, undoable } from '../links.js';
 import { docsHTML, mountDocs } from '../files.js';
@@ -104,7 +104,7 @@ function loanCard(l, asOn) {
       l.emi_amount ? `EMI ${fmtShort(l.emi_amount)}` : '',
       l.closed ? 'Closed' : (end ? `ends ${my(end)}${left !== null ? ` · ${plural(left, 'EMI')} left` : ''}` : '')
     ].filter(Boolean).map(esc).join(' · ')}</span>
-    ${stale && !l.closed ? `<span class="dtag" style="background:#FBF0DF;color:#9A5800">Last updated ${esc(dm(b.as_on))}</span>` : ''}
+    ${stale && !l.closed ? `<span class="dtag" style="background:var(--amb-s);color:var(--amb)">Last updated ${esc(dm(b.as_on))}</span>` : ''}
   </button>`;
 }
 
@@ -132,9 +132,9 @@ export function render(ctx) {
     <div class="ason"><label class="fl"><span>Outstanding as on</span><input class="inp" type="date" id="ln-ason" value="${asOn}"></label>${asOn !== today ? '<button type="button" class="btn sm" data-act="asOnToday">Today</button>' : ''}<button type="button" class="btn sm" data-act="asOnMonthEnd">Last month end</button></div>
     <div class="sumrow">
       <div class="ttile big"><small>Total outstanding</small><b>${esc(fmtShort(totOut))}</b><span>${esc(fmtINR(totOut))} · as on ${esc(dmy(asOn))}</span></div>
-      <div class="ttile" style="--c:#0155AE;--b:#E6EEF9"><small>Total sanctioned</small><b>${esc(fmtShort(totSanc))}</b><span>${plural(active.length, 'active loan')}</span></div>
-      <div class="ttile" style="--c:#B42350;--b:#FBE7EE"><small>Monthly EMIs</small><b>${esc(fmtShort(totEmi))}</b><span>${esc(fmtINR(totEmi))}</span></div>
-      <div class="ttile" style="--c:#12805C;--b:#E3F5EC"><small>Repaid so far</small><b>${repaidPct === null ? '—' : repaidPct + '%'}</b><span>${missing && repaidPct !== null ? 'of loans with an outstanding' : 'of amount drawn'}</span></div>
+      <div class="ttile" style="--c:var(--blu);--b:var(--blu-s)"><small>Total sanctioned</small><b>${esc(fmtShort(totSanc))}</b><span>${plural(active.length, 'active loan')}</span></div>
+      <div class="ttile" style="--c:var(--rose);--b:var(--rose-s)"><small>Monthly EMIs</small><b>${esc(fmtShort(totEmi))}</b><span>${esc(fmtINR(totEmi))}</span></div>
+      <div class="ttile" style="--c:var(--grn);--b:var(--grn-s)"><small>Repaid so far</small><b>${repaidPct === null ? '—' : repaidPct + '%'}</b><span>${missing && repaidPct !== null ? 'of loans with an outstanding' : 'of amount drawn'}</span></div>
     </div>
     ${missing ? `<div class="note">${icon('info')}<span>${plural(missing, 'loan')} ${missing === 1 ? 'has' : 'have'} no outstanding entered on or before ${esc(dmy(asOn))}, so ${missing === 1 ? 'it is' : 'they are'} not in the total.</span></div>` : ''}
     <div class="list" style="margin-top:16px">${active.map(l => loanCard(l, asOn)).join('')}</div>
@@ -144,7 +144,7 @@ export function render(ctx) {
   const sub = all.length ? `${fmtShort(totOut)} outstanding as on ${dm(asOn)} · ${plural(active.length, 'loan')}` : 'Each loan in detail, with outstanding as on any date';
   return `
   ${pageHead({ title: 'Term loans', sub, action: `<button type="button" class="hadd" data-act="newLoan" aria-label="Add loan">${icon('plus')}<span class="hide-phone">Add loan</span></button>` })}
-  <div class="page narrow">${body}</div>`;
+  <div class="page narrow">${financeTabs('loans')}<div style="margin-top:6px">${body}</div></div>`;
 }
 
 export const actions = {

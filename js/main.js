@@ -10,6 +10,8 @@ import { openTaskSheet, openSnoozeSheet } from './sheets.js';
 import { todayYmd, fmtTime } from './dates.js';
 import { isOverdue } from './tasks.js';
 import { syncInfo } from './components.js';
+import * as Theme from './theme.js';
+import { syncPointDays } from './pointsdata.js';
 import * as Today from './views/today.js';
 import * as Tasks from './views/tasks.js';
 import * as More from './views/more.js';
@@ -22,17 +24,19 @@ import * as Claims from './views/claims.js';
 
 const ROUTES = {
   today: { view: Today, label: 'Today', icon: 'home' },
-  tasks: { view: Tasks, label: 'My tasks', icon: 'tasks' },
-  team: { view: Team, label: 'Work allocation', short: 'Team', icon: 'team' },
+  tasks: { view: Tasks, label: 'To do', icon: 'tasks' },
+  team: { view: Team, label: 'Team work', short: 'Team', icon: 'team' },
   calendar: { view: Calendar, label: 'Calendar', icon: 'calendar' },
-  points: { view: Points, label: 'Discussion points', short: 'Points', icon: 'chat' },
-  facilities: { view: Facilities, label: 'Facilities', icon: 'bank', group: 'FINANCE' },
+  points: { view: Points, label: 'Points', icon: 'chat' },
+  facilities: { view: Facilities, label: 'Facilities', icon: 'bank' },
   loans: { view: Loans, label: 'Term loans', icon: 'trend' },
-  claims: { view: Claims, label: 'Visits & claims', icon: 'receipt', group: 'TRAVEL' },
-  more: { view: More, label: 'Settings', short: 'More', icon: 'grid' }
+  claims: { view: Claims, label: 'Visits & claims', icon: 'receipt' },
+  more: { view: More, label: 'Settings', short: 'More', icon: 'more' }
 };
-const SIDE = ['today', 'tasks', 'team', 'calendar', 'points', 'facilities', 'loans', 'claims'];
-const BOTTOM = ['today', 'tasks', 'team', 'calendar', 'points', 'more'];
+// Laptop: one menu across the top. Finance covers facilities and term loans.
+const TOP = [['today', 'Today'], ['tasks', 'To do'], ['team', 'Team work'], ['points', 'Points'], ['calendar', 'Calendar'], ['facilities', 'Finance', ['facilities', 'loans']], ['claims', 'Visits & claims']];
+// Phone: five buttons at the bottom. Calendar, finance and claims live under More.
+const BOTTOM = ['today', 'tasks', 'team', 'points', 'more'];
 
 let route = 'today';
 let params = [];
@@ -54,33 +58,36 @@ function badges() {
   };
 }
 
-function sideHTML() {
+function topHTML() {
   const b = badges();
   const s = syncInfo(sync.getState());
-  const item = k => {
-    const R = ROUTES[k];
-    let extra = '';
-    if (k === 'tasks' && b.open) extra = `<span class="cnt${b.overdue ? ' red' : ''}">${b.open}</span>`;
-    if (k === 'team' && b.workLate) extra = `<span class="cnt red" title="Overdue work">${b.workLate}</span>`;
-    if (k === 'points' && b.points) extra = `<span class="cnt">${b.points}</span>`;
-    if (k === 'facilities' && b.renewals) extra = `<span class="cnt red" title="Renewals due">${b.renewals}</span>`;
-    return `${R.group ? `<div class="sgroup">${R.group}</div>` : ''}<a class="snav" href="#/${k}" ${route === k ? 'aria-current="page"' : ''}>${icon(R.icon)}<span class="lbl">${esc(R.label)}</span>${extra}</a>`;
-  };
-  return `<a class="brand" href="#/today">${STAR}<b>Star Desk</b></a>
-    <nav aria-label="Sections" style="display:flex;flex-direction:column;gap:2px">${SIDE.map(item).join('')}</nav>
-    <div class="grow"></div>
-    <a class="snav" href="#/more" ${route === 'more' ? 'aria-current="page"' : ''}>${icon('settings')}<span class="lbl">Settings</span></a>
-    <a class="me" href="#/more" aria-label="Settings: ${esc(s.label)}"><span class="av">${esc(CONFIG.userName.charAt(0))}</span><span class="who"><b>${esc(CONFIG.userName)}</b><small><span class="dot ${s.tone}"></span>${esc(s.label)}</small></span></a>`;
+  const dark = Theme.current() === 'dark';
+  const modeLabel = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  const late = { tasks: b.overdue, team: b.workLate, facilities: b.renewals };
+  const nav = TOP.map(([k, label, also]) => {
+    const on = also ? also.includes(route) : route === k;
+    const n = late[k];
+    return `<a href="#/${k}" ${on ? 'aria-current="page"' : ''}>${esc(label.toUpperCase())}${n ? `<span class="nb" title="${n} need attention">${n}</span>` : ''}</a>`;
+  }).join('');
+  return `<div class="top-in">
+    <a class="brand" href="#/today" aria-label="Star Desk, today">${STAR}<b>STAR DESK</b></a>
+    <nav class="tnav" aria-label="Main menu">${nav}</nav>
+    <div class="top-acts">
+      <button type="button" class="tbtn" data-act="theme" aria-label="${modeLabel}" title="${modeLabel}">${icon('sun', 'ic-sun')}${icon('moon', 'ic-moon')}</button>
+      <a class="tbtn" href="#/more" aria-label="${esc(s.label)}" title="${esc(s.label)}">${icon(s.icon)}</a>
+      <a class="me-av" href="#/more" aria-label="Settings" title="Settings">${esc(CONFIG.userName.charAt(0))}</a>
+    </div>
+  </div>`;
 }
 
 function bnavHTML() {
   const b = badges();
-  const active = ['facilities', 'loans', 'claims'].includes(route) ? 'more' : route;
+  const active = ['calendar', 'facilities', 'loans', 'claims'].includes(route) ? 'more' : route;
   return BOTTOM.map(k => {
     const R = ROUTES[k];
     const n = { tasks: b.overdue, team: b.workLate, more: b.renewals }[k];
     const badge = n ? `<span class="badge">${n}</span>` : '';
-    return `<a href="#/${k}" ${active === k ? 'aria-current="page"' : ''}><span class="pi">${icon(R.icon)}${badge}</span>${esc(R.short || R.label)}</a>`;
+    return `<a href="#/${k}" ${active === k ? 'aria-current="page"' : ''}><span class="pi">${icon(R.icon)}${badge}</span>${esc((R.short || R.label).toUpperCase())}</a>`;
   }).join('');
 }
 
@@ -88,7 +95,7 @@ function render(scrollTop = false) {
   if (isDragging()) { pendingRender = true; return; }
   pendingRender = false;
   const R = ROUTES[route];
-  document.getElementById('side').innerHTML = sideHTML();
+  document.getElementById('side').innerHTML = topHTML();
   document.getElementById('bnav').innerHTML = bnavHTML();
   // keep focus, caret and typed values across the redraw
   const a = document.activeElement;
@@ -112,6 +119,10 @@ function render(scrollTop = false) {
 function openRecord(id) {
   const r = store.get(id);
   if (!r) return;
+  if (r.kind === 'event' && r.auto === 'points') {
+    location.hash = r.person_id ? `#/points/${r.person_id}` : '#/points';
+    return;
+  }
   if (r.kind === 'event') {
     Calendar.showDay(r.date);
     history.replaceState(null, '', '#/calendar');
@@ -154,7 +165,9 @@ const GLOBAL = {
   toggle: el => toggleTask(el.dataset.id),
   edit: el => openTaskSheet(el.dataset.id),
   snooze: el => openSnoozeSheet(el.dataset.id),
-  newTask: () => openTaskSheet(null, { due_date: route === 'today' ? Today.selectedDay() : todayYmd() })
+  newTask: () => openTaskSheet(null, { due_date: route === 'today' ? Today.selectedDay() : todayYmd() }),
+  theme: () => { Theme.toggle(); return true; },
+  goto: el => { location.hash = el.dataset.href; }
 };
 
 document.addEventListener('click', e => {
@@ -180,7 +193,7 @@ document.addEventListener('keydown', e => {
   if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
   if (e.key === 'n' || e.key === 'N') { e.preventDefault(); GLOBAL.newTask(); }
   if (e.key === '/') {
-    const box = document.getElementById('qa-in') || document.getElementById('tk-q');
+    const box = document.getElementById('qa-in') || document.getElementById('tk-q') || document.getElementById('pq-in') || document.getElementById('wk-q');
     if (box) { e.preventDefault(); box.focus(); }
   }
 });
@@ -237,9 +250,13 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- start ----------
+Theme.apply();
 store.load();
 seedIfNeeded();
 store.subscribe(() => render());
+// keep the 9:00 AM reminders for dated points in step after any change made on this device
+let pdTimer = null;
+store.subscribe(src => { if (src !== 'local') return; clearTimeout(pdTimer); pdTimer = setTimeout(() => { try { syncPointDays(); } catch (e) { console.warn(e); } }, 400); });
 sync.onChange(() => render());
 WIDE.addEventListener('change', () => render());
 window.addEventListener('hashchange', onRoute);

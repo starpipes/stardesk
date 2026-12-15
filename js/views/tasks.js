@@ -1,37 +1,49 @@
-// My tasks: every task, with views, search and filters.
+// To do: your tasks, follow-ups on team work, and points set for a day. One toolbar to filter.
 import * as store from '../store.js';
 import { esc, icon } from '../ui.js';
-import { relDay, fmtDate, ymd, plural, addDays } from '../dates.js';
-import { byTime, byDateTime, isOverdue, PRIO_RANK } from '../tasks.js';
-import { taskRow, pageHead, empty } from '../components.js';
+import { relDay, fmtDate, ymd, addDays, parseYmd, DOW_S, MON_S } from '../dates.js';
+import { byTime, isOverdue, PRIO_RANK, sourceOf } from '../tasks.js';
+import { taskRow, pointsRow, pageHead, empty } from '../components.js';
 import { moveToToday } from '../actions.js';
+import { pointDays, namesLabel } from '../pointsdata.js';
 
-const st = { seg: 'today', q: '', prio: 'all', cat: 'all' };
-const SEGS = [['today', 'Today'], ['upcoming', 'Upcoming'], ['anytime', 'No date'], ['all', 'All open'], ['done', 'Done']];
+const st = { seg: 'today', q: '', high: false, cat: 'all', showDone: false };
+const SEGS = [['today', 'Today'], ['upcoming', 'Upcoming'], ['anytime', 'No date'], ['done', 'Done']];
 
-function group(label, items, opts = {}) {
-  if (!items.length) return '';
-  return `<section class="grp"><div class="grp-h${opts.red ? ' red' : ''}">${esc(label)} <span class="n">${items.length}</span>${opts.extra || ''}</div><div class="list">${items.map(t => taskRow(t, { mode: opts.mode || 'date', today: opts.today })).join('')}</div></section>`;
+const timedFirst = (a, b) => (a.due_time ? 0 : 1) - (b.due_time ? 0 : 1) || byTime(a, b);
+const dayLabel = (d, today) => {
+  const x = parseYmd(d);
+  const base = `${DOW_S[x.getDay()]} ${x.getDate()} ${MON_S[x.getMonth()]}`;
+  return d === today ? `Today · ${base}` : d === addDays(today, 1) ? `Tomorrow · ${base}` : base;
+};
+const pointsHref = d => (d.people.length ? `#/points/${d.people[0]}` : '#/points');
+
+function group(label, rows, opts = {}) {
+  if (!rows.length) return '';
+  return `<section class="grp"><h2 class="grp-h${opts.red ? ' red' : ''}">${esc(label)} <span class="n">· ${opts.count ?? rows.length}</span>${opts.extra || ''}</h2><div class="box">${rows.join('')}</div>${opts.after || ''}</section>`;
 }
 
 export function render(ctx) {
   const today = ctx.today;
   const jump = sessionStorage.getItem('stardesk.seg');
-  if (jump) { st.seg = jump; sessionStorage.removeItem('stardesk.seg'); }
+  if (jump) { st.seg = SEGS.some(s => s[0] === jump) ? jump : 'today'; sessionStorage.removeItem('stardesk.seg'); }
   const all = store.list('task');
   const open = all.filter(t => !t.done);
-  const overdueAll = open.filter(t => isOverdue(t, today));
   const q = st.q.trim().toLowerCase();
-  const match = t => (st.prio === 'all' || (t.priority || 'none') === st.prio)
+  const match = t => (!st.high || t.priority === 'high')
     && (st.cat === 'all' || (t.category || '') === st.cat)
     && (!q || `${t.title} ${t.notes || ''} ${t.category || ''}`.toLowerCase().includes(q));
+  const pdays = pointDays();
+  const pMatch = d => st.cat === 'all' && (!st.high || d.high) && (!q || `points discuss ${namesLabel(d.people)}`.toLowerCase().includes(q));
+  const pRow = (d, mode = 'time', late = false) => pointsRow(d, { names: namesLabel(d.people), href: pointsHref(d), mode, late });
 
+  const overdueAll = open.filter(t => isOverdue(t, today));
+  const pLateAll = pdays.filter(d => d.date < today);
   const counts = {
-    today: open.filter(t => t.due_date && t.due_date <= today).length,
-    upcoming: open.filter(t => t.due_date && t.due_date > today).length,
+    today: open.filter(t => t.due_date && t.due_date <= today).length + pdays.filter(d => d.date <= today).length,
+    upcoming: open.filter(t => t.due_date && t.due_date > today).length + pdays.filter(d => d.date > today).length,
     anytime: open.filter(t => !t.due_date).length,
-    all: open.length,
-    done: all.filter(t => t.done).length
+    done: null
   };
   const cats = [...new Set(all.map(t => t.category).filter(Boolean))].sort();
   if (st.cat !== 'all' && !cats.includes(st.cat)) st.cat = 'all';
@@ -40,26 +52,29 @@ export function render(ctx) {
   const sOpen = shown.filter(t => !t.done);
   let body = '';
   if (st.seg === 'today') {
-    const od = sOpen.filter(t => isOverdue(t, today)).sort(byDateTime);
-    const td = shown.filter(t => t.due_date === today).sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || byTime(a, b));
-    body = group('Overdue', od, { red: true, today, extra: od.length > 1 ? '<button type="button" class="btn ghost sm" data-act="moveAll">Move all to today</button>' : '' })
-      + group(`Today · ${fmtDate(today)}`, td, { mode: 'time', today });
-  } else if (st.seg === 'upcoming' || st.seg === 'all') {
-    const items = (st.seg === 'all' ? sOpen : sOpen.filter(t => t.due_date && t.due_date > today)).slice().sort(byDateTime);
+    const od = sOpen.filter(t => isOverdue(t, today)).sort((a, b) => a.due_date.localeCompare(b.due_date) || byTime(a, b));
+    const pod = pLateAll.filter(pMatch);
+    const odRows = [...od.map(t => taskRow(t, { mode: 'date', today })), ...pod.map(d => pRow(d, 'date', true))];
+    const td = sOpen.filter(t => t.due_date === today);
+    const pt = pdays.find(d => d.date === today && pMatch(d));
+    const items = td.map(t => ({ hm: t.due_time || '99:99', html: taskRow(t, { mode: 'time', today }) }));
+    if (pt) items.push({ hm: pt.remind ? '09:00' : '99:99', html: pRow(pt) });
+    items.sort((a, b) => a.hm.localeCompare(b.hm));
+    const doneToday = shown.filter(t => t.done && t.due_date === today);
+    const doneRows = st.showDone ? doneToday.sort(timedFirst).map(t => taskRow(t, { mode: 'time', today })) : [];
+    const after = doneToday.length ? `<button type="button" class="more-done" data-act="showDone" aria-expanded="${st.showDone}"><span class="ok">${icon('check')}</span>${doneToday.length} done today · ${st.showDone ? 'Hide' : 'Show'}</button>` : '';
+    body = group('Overdue', odRows, { red: true, extra: od.length > 1 ? '<button type="button" class="btn ghost sm" data-act="moveAll">Move all to today</button>' : '' })
+      + (items.length || doneRows.length ? group(dayLabel(today, today), [...items.map(i => i.html), ...doneRows], { count: items.length, after }) : (after ? `<section class="grp">${after}</section>` : ''));
+  } else if (st.seg === 'upcoming') {
     const groups = new Map();
-    for (const t of items) {
-      let key, label, red = false;
-      if (!t.due_date) { key = 'zz'; label = 'No date'; }
-      else if (t.due_date < today) { key = '0'; label = 'Overdue'; red = true; }
-      else { key = t.due_date; label = t.due_date === today ? `Today · ${fmtDate(today)}` : (t.due_date === addDays(today, 1) ? `Tomorrow · ${fmtDate(t.due_date)}` : fmtDate(t.due_date)); }
-      if (!groups.has(key)) groups.set(key, { label, red, items: [] });
-      groups.get(key).items.push(t);
-    }
+    const add = (d, hm, html) => { if (!groups.has(d)) groups.set(d, []); groups.get(d).push({ hm, html }); };
+    for (const t of sOpen.filter(t => t.due_date && t.due_date > today)) add(t.due_date, t.due_time || '99:99', taskRow(t, { mode: 'time', today }));
+    for (const d of pdays.filter(d => d.date > today && pMatch(d))) add(d.date, d.remind ? '09:00' : '99:99', pRow(d));
     body = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([k, g]) => group(g.label, g.items, { red: g.red, today, mode: k === 'zz' || k === '0' ? 'date' : 'time' })).join('');
+      .map(([d, xs]) => group(dayLabel(d, today), xs.sort((a, b) => a.hm.localeCompare(b.hm)).map(x => x.html))).join('');
   } else if (st.seg === 'anytime') {
     const items = sOpen.filter(t => !t.due_date).sort((a, b) => (PRIO_RANK[a.priority] ?? 3) - (PRIO_RANK[b.priority] ?? 3) || (a.created_at || '').localeCompare(b.created_at || ''));
-    body = group('No date', items, { today, mode: 'none' });
+    body = group('No date', items.map(t => taskRow(t, { mode: 'none', today })));
   } else {
     const items = shown.filter(t => t.done).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || '')).slice(0, 300);
     const groups = new Map();
@@ -69,48 +84,73 @@ export function render(ctx) {
       if (!groups.has(d)) groups.set(d, { label, items: [] });
       groups.get(d).items.push(t);
     }
-    body = [...groups.values()].map(g => group(g.label, g.items, { today })).join('');
+    body = [...groups.values()].map(g => group(g.label, g.items.map(t => taskRow(t, { mode: 'date', today })))).join('');
   }
 
-  const filtered = q || st.prio !== 'all' || st.cat !== 'all';
+  const filtered = q || st.high || st.cat !== 'all';
   if (!body) {
-    if (filtered) body = `<div style="margin-top:22px">${empty('No tasks match', 'Try another word or clear the filters.', '<button type="button" class="btn sm" data-act="clear">Clear filters</button>')}</div>`;
+    if (filtered) body = empty('Nothing matches', 'Try another word or clear the filters.', '<button type="button" class="btn sm" data-act="clear">Clear filters</button>');
     else {
       const E = {
         today: ['All clear for today', 'Nothing due today and nothing overdue.'],
-        upcoming: ['Nothing scheduled ahead', 'Tasks with a future date show up here.'],
+        upcoming: ['Nothing scheduled ahead', 'Tasks, follow-ups and points with a future date show up here.'],
         anytime: ['No undated tasks', 'Tasks without a date show up here.'],
-        all: ['No open tasks', 'Add one with the + button.'],
         done: ['Nothing finished yet', 'Finished tasks show up here.']
       }[st.seg];
-      body = `<div style="margin-top:22px">${empty(E[0], E[1])}</div>`;
+      body = empty(E[0], E[1]);
     }
   }
 
-  const sub = `${plural(open.length, 'open task')}${overdueAll.length ? ` · ${overdueAll.length} overdue` : ''}`;
-  const prios = [['all', 'Any priority'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['none', 'No priority']];
+  // side: what each tag means, and the next few days
+  const until = addDays(today, 7);
+  const soon = [];
+  for (const t of open) if (t.due_date && t.due_date > today && t.due_date <= until) soon.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
+  for (const d of pdays) if (d.date > today && d.date <= until) soon.push({ d: d.date, hm: '09:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">Points with ${esc(namesLabel(d.people))} · ${d.count}</span></a>` });
+  soon.sort((a, b) => a.d.localeCompare(b.d) || a.hm.localeCompare(b.hm));
+  let soonHtml = '', lastD = '';
+  for (const s of soon.slice(0, 8)) {
+    if (s.d !== lastD) { const x = parseYmd(s.d); soonHtml += `<div class="cu-day">${s.d === addDays(today, 1) ? 'TOMORROW' : `${DOW_S[x.getDay()]} ${x.getDate()}`.toUpperCase()}</div>`; lastD = s.d; }
+    soonHtml += s.html;
+  }
+  const aside = `<aside class="stack hide-phone" aria-label="About this list">
+      ${st.seg !== 'upcoming' ? `<section class="side-card"><h2 class="big-h">Coming up</h2>${soonHtml ? `<div class="cu-list">${soonHtml}</div>` : '<p class="hint">Nothing in the next seven days.</p>'}</section>` : ''}
+      <section class="side-card"><h2 class="big-h">In this list</h2>
+        <div class="legend-list">
+          <div><b>YOURS</b><span>Tasks you add</span></div>
+          <div><b style="color:var(--blu)">TEAM</b><span>A follow-up on the due date of work you gave</span></div>
+          <div><b style="color:var(--pur)">POINTS</b><span>Points you set to discuss on that day</span></div>
+          <div><b style="color:var(--ort)">HIGH</b><span>Only two levels: High or normal</span></div>
+        </div>
+      </section>
+    </aside>`;
+
+  const highN = open.filter(t => t.priority === 'high').length;
+  const lateN = overdueAll.length + pLateAll.length;
+  const subHtml = `${open.length} OPEN${lateN ? ` · <span class="red">${lateN} OVERDUE</span>` : ''}${highN ? ` · ${highN} HIGH` : ''}`;
   return `
-  ${pageHead({ title: 'My tasks', sub, action: `<button type="button" class="hadd" data-act="newTask" aria-label="New task">${icon('plus')}<span class="hide-phone">New task</span></button>` })}
-  <div class="page narrow">
-    <div class="tools">
-      <label class="search">${icon('search')}<span class="vh">Search tasks</span><input id="tk-q" type="search" value="${esc(st.q)}" placeholder="Search tasks, notes, categories" autocomplete="off"></label>
-      <div class="row-scroll" role="group" aria-label="Show">
-        ${SEGS.map(([k, l]) => `<button type="button" class="chip seg${k === 'today' && overdueAll.length ? ' red' : ''}" data-act="seg" data-v="${k}" aria-pressed="${st.seg === k}">${l} <span class="n">${counts[k]}</span></button>`).join('')}
+  ${pageHead({ title: 'To do', subHtml, action: `<button type="button" class="hadd" data-act="newTask" aria-label="New task">${icon('plus')}<span class="hide-phone">New task</span></button>` })}
+  <div class="page">
+    <div class="bar" role="group" aria-label="Show and filter">
+      <div class="segs" role="group" aria-label="Show">
+        ${SEGS.map(([k, l]) => `<button type="button" class="${k === 'today' && lateN ? 'warn' : ''}" data-act="seg" data-v="${k}" aria-pressed="${st.seg === k}">${l}${counts[k] !== null ? ` <span class="n">${counts[k]}</span>` : ''}</button>`).join('')}
       </div>
-      <div class="row-scroll" role="group" aria-label="Filter">
-        ${prios.map(([k, l]) => `<button type="button" class="chip" data-act="prio" data-v="${k}" aria-pressed="${st.prio === k}">${l}</button>`).join('')}
-        ${cats.length ? `<label><span class="vh">Category</span><select class="chip-sel" id="tk-cat"><option value="all">All categories</option>${cats.map(c => `<option value="${esc(c)}" ${st.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : ''}
-        ${filtered ? '<button type="button" class="btn ghost sm" data-act="clear">Clear</button>' : ''}
-      </div>
+      <button type="button" class="tgl" data-act="high" aria-pressed="${st.high}">${icon('flag')}High only</button>
+      ${cats.length ? `<label><span class="vh">Category</span><select class="chip-sel${st.cat !== 'all' ? ' on' : ''}" id="tk-cat"><option value="all">All categories</option>${cats.map(c => `<option value="${esc(c)}" ${st.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : ''}
+      <label class="search">${icon('search')}<span class="vh">Search tasks</span><input id="tk-q" type="search" value="${esc(st.q)}" placeholder="Search tasks and notes" autocomplete="off"></label>
+      ${filtered ? '<button type="button" class="btn ghost sm" data-act="clear">Clear</button>' : ''}
     </div>
-    ${body}
+    <div class="cols" style="margin-top:26px">
+      <div class="stack" style="gap:0">${body}</div>
+      ${aside}
+    </div>
   </div>`;
 }
 
 export const actions = {
-  seg(el) { st.seg = el.dataset.v; return true; },
-  prio(el) { st.prio = el.dataset.v; return true; },
-  clear() { st.q = ''; st.prio = 'all'; st.cat = 'all'; return true; },
+  seg(el) { st.seg = el.dataset.v; st.showDone = false; return true; },
+  high() { st.high = !st.high; return true; },
+  showDone() { st.showDone = !st.showDone; return true; },
+  clear() { st.q = ''; st.high = false; st.cat = 'all'; return true; },
   moveAll() { moveToToday(store.list('task').filter(t => isOverdue(t)).map(t => t.id)); }
 };
 
