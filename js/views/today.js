@@ -9,6 +9,7 @@ import { moveToToday } from '../actions.js';
 import { openTaskSheet } from '../sheets.js';
 import { maybeAsk } from '../reminders.js';
 import { pointDays, namesLabel, openPoints } from '../pointsdata.js';
+import { me } from '../cats.js';
 import { openWork, isLate } from './team.js';
 import { renewalsBetween } from './facilities.js';
 
@@ -150,7 +151,7 @@ export function render(ctx) {
     <div class="hello-row">
       <div>
         <div class="g">${esc(greeting().toUpperCase())},</div>
-        <h1>${esc(CONFIG.userName)}<i>.</i></h1>
+        <h1>${esc(me().name)}<i>.</i></h1>
         <div class="sub">${sub}</div>
       </div>
       <div class="qa-wrap">

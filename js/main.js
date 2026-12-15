@@ -12,6 +12,8 @@ import { isOverdue } from './tasks.js';
 import { syncInfo } from './components.js';
 import * as Theme from './theme.js';
 import { syncPointDays } from './pointsdata.js';
+import * as Gate from './signin.js';
+import { me } from './cats.js';
 import * as Today from './views/today.js';
 import * as Tasks from './views/tasks.js';
 import * as More from './views/more.js';
@@ -75,7 +77,7 @@ function topHTML() {
     <div class="top-acts">
       <button type="button" class="tbtn" data-act="theme" aria-label="${modeLabel}" title="${modeLabel}">${icon('sun', 'ic-sun')}${icon('moon', 'ic-moon')}</button>
       <a class="tbtn" href="#/more" aria-label="${esc(s.label)}" title="${esc(s.label)}">${icon(s.icon)}</a>
-      <a class="me-av" href="#/more" aria-label="Settings" title="Settings">${esc(CONFIG.userName.charAt(0))}</a>
+      <a class="me-av" href="#/more" aria-label="Settings" title="Settings" ${route === 'more' ? 'aria-current="page"' : ''}>${esc(me().name.charAt(0).toUpperCase())}</a>
     </div>
   </div>`;
 }
@@ -94,6 +96,11 @@ function bnavHTML() {
 function render(scrollTop = false) {
   if (isDragging()) { pendingRender = true; return; }
   pendingRender = false;
+  // signing in is needed once on each device
+  if (Gate.needed()) { if (isSheetOpen()) closeSheet(); Gate.show(); return; }
+  const wasGated = document.body.classList.contains('gated');
+  Gate.hide();
+  if (wasGated) scrollTop = true;
   const R = ROUTES[route];
   document.getElementById('side').innerHTML = topHTML();
   document.getElementById('bnav').innerHTML = bnavHTML();
@@ -188,7 +195,7 @@ document.addEventListener('submit', e => {
   ROUTES[route].view.onSubmit?.(e, ctx());
 });
 document.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || isSheetOpen()) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || isSheetOpen() || document.body.classList.contains('gated')) return;
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
   if (e.key === 'n' || e.key === 'N') { e.preventDefault(); GLOBAL.newTask(); }

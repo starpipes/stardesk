@@ -8,9 +8,34 @@ import { pageHead, empty } from '../components.js';
 import { openTaskSheet } from '../sheets.js';
 import { GROUPS, GROUP_ORDER, avatar, listPeople, person, openPersonSheet, firstName } from '../people.js';
 import { peopleOf, doneWith, isOpenFor, openPoints as allOpen, pointsFor, openFor, byWaiting, tick, nextDateFor, namesLabel } from '../pointsdata.js';
+import { datePickerHTML, setPickerValue } from '../picker.js';
+import { me } from '../cats.js';
 
 export const openPoints = allOpen;
 const st = { q: '', qa: '', showDone: false, pqDate: null, pqHigh: false, lastPerson: null, shown: null };
+
+// ---------- Google Meet and Calendar ----------
+const pad = n => String(n).padStart(2, '0');
+const gcalTime = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+function meetingSlot(pid) {
+  const today = todayYmd();
+  const day = nextDateFor(pid, today) || today;
+  const start = parseYmd(day);
+  const now = new Date();
+  if (day === today) start.setHours(Math.min(18, Math.max(9, now.getHours() + 1)), 0, 0, 0);
+  else start.setHours(10, 0, 0, 0);
+  return [start, new Date(start.getTime() + 30 * 60000)];
+}
+// A Google Calendar invite, filled in: title, time, the open points, and the person's email as a guest.
+function calendarLink(p) {
+  const open = openFor(p.id).sort(byWaiting);
+  const [a, b] = meetingSlot(p.id);
+  const details = `Points to discuss:\n${open.map((x, i) => `${i + 1}. ${x.text}${x.details ? ` (${x.details})` : ''}`).join('\n') || '—'}\n\nFrom Star Desk`;
+  const q = new URLSearchParams({ action: 'TEMPLATE', text: `${me().name} and ${p.name}: points to discuss`, dates: `${gcalTime(a)}/${gcalTime(b)}`, details, vcon: 'meet' });
+  try { q.set('ctz', Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { /* the calendar's own time zone */ }
+  if (p.email) q.set('add', p.email);
+  return `https://calendar.google.com/calendar/render?${q.toString()}`;
+}
 
 const shortDay = d => { const x = parseYmd(d); return `${DOW_S[x.getDay()]} ${x.getDate()}`; };
 const dayName = (d, today) => {
@@ -22,7 +47,7 @@ const lastMet = pid => pointsFor(pid).map(x => doneWith(x)[pid]).filter(Boolean)
 
 function shareText(p) {
   const open = openFor(p.id).sort(byWaiting);
-  return `Points to discuss with ${p.name} (${dmy(todayYmd())})\n` + open.map((x, i) => `${i + 1}. ${x.text}${x.priority === 'high' ? ' (important)' : ''}`).join('\n');
+  return `Points to discuss with ${p.name} (${dmy(todayYmd())})\n` + open.map((x, i) => `${i + 1}. ${x.text}${x.priority === 'high' ? ' (important)' : ''}${x.details ? `\n   ${x.details.replace(/\n/g, '\n   ')}` : ''}`).join('\n');
 }
 
 // one point, seen from one person's list
@@ -42,6 +67,7 @@ function pointRow(x, pid, today) {
     <button type="button" class="chk${x.priority === 'high' ? ' p-high' : ''}" data-act="tick" data-id="${x.id}" aria-label="${done ? 'Mark not discussed' : 'Mark discussed'} with ${esc((person(pid) || {}).name || 'them')}: ${esc(x.text)}"><span>${icon('check')}</span></button>
     <button type="button" class="tb" data-act="openPoint" data-id="${x.id}">
       <span class="tt">${esc(x.text)}</span>
+      ${x.details ? `<span class="pdesc">${esc(x.details)}</span>` : ''}
       <span class="tm">${meta}</span>
       ${also}
     </button>
@@ -57,12 +83,10 @@ function personCard(p, sel, today) {
   return `<a class="pcard" href="#/points/${p.id}" ${sel ? 'aria-current="true"' : ''}>${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b>${small}</span><span class="pc-n${open ? '' : ' zero'}">${open}</span></a>`;
 }
 
-function dateOptions(pid, today) {
-  const used = [...new Set(openFor(pid).map(x => x.discuss_on).filter(d => d && d > addDays(today, 1)))].sort().slice(0, 3);
-  const opts = [['', 'No date'], [today, 'Today'], [addDays(today, 1), 'Tomorrow'], ...used.map(d => [d, shortDay(d)])];
-  if (st.pqDate && !opts.some(o => o[0] === st.pqDate)) opts.push([st.pqDate, shortDay(st.pqDate)]);
-  opts.push(['__pick', 'Pick a date…']);
-  return opts.map(([v, l]) => `<option value="${v}" ${v === (st.pqDate || '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
+// quick dates: today, tomorrow, and upcoming dates already set for this person
+function quickDates(pid, today) {
+  const used = [...new Set(openFor(pid).map(x => x.discuss_on).filter(d => d && d > addDays(today, 1)))].sort().slice(0, 2);
+  return [['Today', today], ['Tomorrow', addDays(today, 1)], ...used.map(d => [`${shortDay(d)} ${MON_S[parseYmd(d).getMonth()]}`, d])];
 }
 
 function personPanel(p, ctx) {
@@ -95,7 +119,9 @@ function personPanel(p, ctx) {
       ${avatar(p, 'xl')}
       <div class="pp-who"><b>${esc(p.name)}</b><small>${esc([p.role, GROUPS[p.group], lm ? `last discussed ${dm(lm)}` : ''].filter(Boolean).join(' · '))}</small></div>
       <div class="pp-acts">
-        <button type="button" class="btn sm" data-act="share" data-id="${p.id}" ${open.length ? '' : 'disabled'}>${icon('share')}<span class="hide-phone">Share list</span></button>
+        <button type="button" class="btn sm primary" data-act="meet" title="Start a Google Meet now">${icon('video')}<span>Start Meet</span></button>
+        <button type="button" class="btn sm" data-act="schedule" data-id="${p.id}" title="${p.email ? `Google Calendar invite to ${esc(p.email)}` : 'Google Calendar invite'}">${icon('calendar')}<span>Schedule</span></button>
+        <button type="button" class="btn sm" data-act="share" data-id="${p.id}" ${open.length ? '' : 'disabled'} title="Share the list">${icon('share')}<span>Share</span></button>
         <button type="button" class="ibtn" data-act="editPerson" data-id="${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit">${icon('pencil')}</button>
       </div>
     </div>
@@ -103,9 +129,8 @@ function personPanel(p, ctx) {
       <label for="pq-in" class="vh">Add a point for ${esc(p.name)}</label>
       <input id="pq-in" name="pq" value="${esc(st.qa)}" placeholder="Add a point for ${esc(firstName(p.name))}…" enterkeyhint="done" autocomplete="off">
       <span class="padd-opts">
-        <label><span class="vh">Discuss on</span><select class="po" id="pq-date">${dateOptions(p.id, today)}</select></label>
-        <input type="date" id="pq-pick" class="vh" tabindex="-1" aria-hidden="true" min="${today}">
-        <button type="button" class="po" data-act="pqPeople">${icon('plus')}People</button>
+        ${datePickerHTML({ id: 'pq-date', value: st.pqDate || '', quick: quickDates(p.id, today), none: 'No date', label: 'Discuss on', cls: 'po-pk' })}
+        <button type="button" class="po" data-act="pqPeople" title="More people, or add a description">${icon('plus')}More</button>
         <button type="button" class="po" data-act="pqHigh" aria-pressed="${st.pqHigh}">${icon('flag')}High</button>
         <button class="qa-go" type="submit" aria-label="Add point">${icon('plus')}</button>
       </span>
@@ -194,6 +219,13 @@ export const actions = {
       toast(msg, { actions: [{ label: 'Add outcome', fn: () => openPointSheet(x.id, {}, true) }, { label: 'Undo', fn: undo }], duration: 7000 });
     } else toast('Back on the list', { actionLabel: 'Undo', action: undo });
   },
+  meet() { window.open('https://meet.google.com/new', '_blank', 'noopener'); },
+  schedule(el) {
+    const p = person(el.dataset.id);
+    if (!p) return;
+    window.open(calendarLink(p), '_blank', 'noopener');
+    if (!p.email) toast(`Add ${firstName(p.name)}’s email in Settings to invite them`, { actionLabel: 'Add email', action: () => openPersonSheet(p.id, { focus: 'email' }), duration: 7000 });
+  },
   async share(el) {
     const p = person(el.dataset.id);
     if (!p) return;
@@ -214,17 +246,8 @@ export function onInput(e, ctx) {
   }
 }
 
-export function onChange(e, ctx) {
-  const t = e.target;
-  if (t.id === 'pq-date') {
-    if (t.value !== '__pick') { st.pqDate = t.value || null; return; }
-    t.value = st.pqDate || '';
-    const pick = document.getElementById('pq-pick');
-    try { pick.showPicker(); }
-    catch { openPointSheet(null, { text: st.qa.trim(), people: st.shown ? [st.shown] : [], discuss_on: st.pqDate, priority: st.pqHigh ? 'high' : null }); }
-    return;
-  }
-  if (t.id === 'pq-pick' && t.value) { st.pqDate = t.value; ctx.render(); }
+export function onChange(e) {
+  if (e.target.id === 'pq-date') st.pqDate = e.target.value || null;
 }
 
 export function onSubmit(e) {
@@ -238,7 +261,7 @@ export function onSubmit(e) {
   if (!text) return;
   st.qa = ''; st.pqHigh = false;
   const today = todayYmd();
-  const r = store.create('point', { text, people: [pid], person_id: pid, priority, discuss_on: st.pqDate || null, remind: !!st.pqDate, discussed_with: {}, status: 'open', raised_on: today, discussed_on: null, outcome: '' });
+  const r = store.create('point', { text, details: '', people: [pid], person_id: pid, priority, discuss_on: st.pqDate || null, remind: !!st.pqDate, discussed_with: {}, status: 'open', raised_on: today, discussed_on: null, outcome: '' });
   toast(st.pqDate ? `Point added · ${st.pqDate === today ? 'today' : shortDay(st.pqDate)}` : 'Point added', { actionLabel: 'Undo', action: () => store.remove(r.id) });
 }
 
@@ -284,7 +307,7 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
   const x = id ? store.get(id) : null;
   if (id && !x) return;
   const today = todayYmd();
-  const base = { text: defaults.text || '', people: defaults.people || [], priority: defaults.priority || null, discuss_on: defaults.discuss_on || null, remind: true, outcome: '' };
+  const base = { text: defaults.text || '', details: '', people: defaults.people || [], priority: defaults.priority || null, discuss_on: defaults.discuss_on || null, remind: true, outcome: '' };
   const v = draft ? { ...(x || base), ...draft } : (x ? { ...x, people: peopleOf(x) } : base);
   const dw = x ? { ...doneWith(x) } : {};
   if (draft && draft.dw) Object.assign(dw, draft.dw);
@@ -301,11 +324,12 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
   const html = `
   <form class="tf" novalidate>
     <div class="sh-top" style="margin-bottom:0"><h2>${x ? 'Point' : 'New point'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
-    <label class="fl"><span>Point</span><textarea class="inp" name="text" id="ptf-text" rows="3" placeholder="What do you want to raise?">${esc(v.text)}</textarea></label>
+    <label class="fl"><span>Heading</span><input class="inp" name="text" id="ptf-text" value="${esc(v.text)}" placeholder="What do you want to raise?" autocomplete="off" enterkeyhint="next"></label>
+    <label class="fl"><span>Description <em class="optl">optional</em></span><textarea class="inp" name="details" id="ptf-details" rows="3" placeholder="Background, figures, what you need from them">${esc(v.details || '')}</textarea></label>
     <div class="fl"><span id="ptf-wl">Discuss with</span><div class="pchips" role="group" aria-labelledby="ptf-wl">${peopleChips}<button type="button" class="pchip add" data-s="addp">${icon('plus')}Add person</button></div></div>
     <div class="fl"><span id="ptf-dl">Discuss on</span>
       <div class="chips-row" role="group" aria-labelledby="ptf-dl">${dates.map(([d, l]) => `<button type="button" class="chip" data-s="d" data-v="${d}" aria-pressed="${v.discuss_on === d}">${esc(l)}</button>`).join('')}<button type="button" class="chip" data-s="d" data-v="" aria-pressed="${!v.discuss_on}">No date</button></div>
-      <input class="inp" type="date" name="discuss_on" value="${v.discuss_on || ''}" aria-label="Or pick a date">
+      ${datePickerHTML({ name: 'discuss_on', value: v.discuss_on || '', quick: [], none: 'Pick a date', clear: false, label: 'Pick a date', cls: 'pk-pick' })}
     </div>
     <div class="fl"><span id="ptf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="ptf-pl"><label><input type="radio" name="priority" value="high" ${v.priority === 'high' ? 'checked' : ''}><span>High</span></label><label><input type="radio" name="priority" value="" ${v.priority !== 'high' ? 'checked' : ''}><span>Normal</span></label></div></div>
     <label class="switch" data-s="remw"><span>Remind me at 9:00 AM that day</span><input type="checkbox" name="remind" ${v.remind !== false ? 'checked' : ''}></label>
@@ -329,15 +353,20 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
       const err = el.querySelector('[data-s="err"]');
       const save = el.querySelector('[data-s="save"]');
       const dlist = el.querySelector('[data-s="dlist"]');
+      const pkDate = f.discuss_on.closest('.pk');
       const read = () => ({
-        text: f.text.value.trim(), people: [...chosen],
+        text: f.text.value.trim(), details: f.details.value.trim(), people: [...chosen],
         priority: (form.querySelector('[name="priority"]:checked') || {}).value || null,
         discuss_on: f.discuss_on.value || null, remind: f.remind.checked,
         outcome: f.outcome ? f.outcome.value.trim() : (x ? x.outcome || '' : ''), dw
       });
       const refresh = () => {
         el.querySelectorAll('[data-s="p"]').forEach(b => b.setAttribute('aria-pressed', String(chosen.has(b.dataset.v))));
-        el.querySelectorAll('[data-s="d"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === (f.discuss_on.value || ''))));
+        let onChip = false;
+        el.querySelectorAll('[data-s="d"]').forEach(b => { const on = b.dataset.v === (f.discuss_on.value || ''); if (on) onChip = true; b.setAttribute('aria-pressed', String(on)); });
+        // the date button shows the date only when it is not one of the chips
+        pkDate.classList.toggle('on', !onChip);
+        if (onChip) pkDate.querySelector('.pk-bt').textContent = 'Pick a date';
         const hasDate = !!f.discuss_on.value;
         el.querySelector('[data-s="remw"]').hidden = !hasDate;
         if (!x) save.textContent = chosen.size > 1 ? `Add for ${chosen.size} people` : 'Add point';
@@ -347,14 +376,14 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
         }
       };
       el.querySelectorAll('[data-s="p"]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.v; if (chosen.has(k)) chosen.delete(k); else chosen.add(k); refresh(); }));
-      el.querySelectorAll('[data-s="d"]').forEach(b => b.addEventListener('click', () => { f.discuss_on.value = b.dataset.v; refresh(); }));
+      el.querySelectorAll('[data-s="d"]').forEach(b => b.addEventListener('click', () => { setPickerValue(pkDate, b.dataset.v); refresh(); }));
       f.discuss_on.addEventListener('change', refresh);
       el.querySelector('[data-s="addp"]').addEventListener('click', () => {
         const d = read();
         const back = extra => openPointSheet(id, defaults, false, { ...d, ...extra });
         openPersonSheet(null, { group: 'management', onSaved: p => back({ people: [...d.people, p.id] }), onCancel: () => back({}) });
       });
-      f.text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
+      f.text.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f.details.focus(); } });
       refresh();
       const del = el.querySelector('[data-s="delete"]');
       if (del) del.addEventListener('click', () => {
@@ -368,13 +397,13 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
       form.addEventListener('submit', e => {
         e.preventDefault();
         const d = read();
-        if (!d.text) { err.textContent = 'Please type the point.'; err.hidden = false; f.text.focus(); return; }
+        if (!d.text) { err.textContent = 'Please type a heading for the point.'; err.hidden = false; f.text.focus(); return; }
         if (!d.people.length) { err.textContent = 'Choose who to discuss it with.'; err.hidden = false; return; }
         const keep = {};
         for (const pid of d.people) if (dw[pid]) keep[pid] = dw[pid];
         const allDone = d.people.every(pid => keep[pid]);
         const fields = {
-          text: d.text, people: d.people, person_id: d.people[0], priority: d.priority,
+          text: d.text, details: d.details, people: d.people, person_id: d.people[0], priority: d.priority,
           discuss_on: d.discuss_on, remind: !!d.discuss_on && d.remind,
           discussed_with: keep, status: allDone ? 'discussed' : 'open', discussed_on: allDone ? Object.values(keep).sort().pop() : null,
           outcome: d.outcome

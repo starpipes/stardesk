@@ -13,10 +13,12 @@ let running = null;
 let again = false;
 let channel = null;
 let started = false;
+// a "set a new password" link from the email brings the user back with this in the address
+let recovering = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
 
 export const configured = () => !!(CONFIG.supabaseUrl && CONFIG.supabaseKey);
 export const client = () => sb;
-export function getState() { return { status, user, lastError, lastSync: store.getMeta('lastSyncAt') }; }
+export function getState() { return { status, user, lastError, lastSync: store.getMeta('lastSyncAt'), recovering: recovering && !!user }; }
 export function onChange(f) { listeners.add(f); }
 function setStatus(s, err = '') {
   if (s === status && err === lastError) return;
@@ -38,7 +40,8 @@ export async function init() {
   }
   const { data } = await sb.auth.getSession();
   user = data.session ? data.session.user : null;
-  sb.auth.onAuthStateChange((_event, session) => {
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') recovering = true;
     const was = user && user.id;
     user = session ? session.user : null;
     if (user && user.id !== was) { listen(); syncNow(); }
@@ -110,9 +113,23 @@ export async function syncNow() {
   return running;
 }
 
+const needClient = () => { if (!sb) throw new Error('Still connecting. Check the internet and try again in a moment.'); };
 export async function signIn(email, password) {
+  needClient();
   const { error } = await sb.auth.signInWithPassword({ email, password });
   if (error) throw error;
+}
+export async function resetPassword(email) {
+  needClient();
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  if (error) throw error;
+}
+export async function updatePassword(password) {
+  needClient();
+  const { error } = await sb.auth.updateUser({ password });
+  if (error) throw error;
+  recovering = false;
+  listeners.forEach(f => f());
 }
 export async function signUp(email, password) {
   const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });

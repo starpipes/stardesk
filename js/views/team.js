@@ -4,7 +4,9 @@ import * as store from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
 import { todayYmd, addDays, startOfWeek, diffDays, dm, ymd, plural, fmtDate } from '../dates.js';
 import { pageHead, empty } from '../components.js';
-import { avatar, listPeople, person, personOptions, openPersonSheet, byName, firstName } from '../people.js';
+import { avatar, listPeople, person, personPickOptions, openPersonSheet, byName, firstName } from '../people.js';
+import { pickerHTML } from '../picker.js';
+import { catColor, filterCats, catOptions, catChipsHTML, mountCatChips } from '../cats.js';
 import { syncLinked, removeLinked, undoable } from '../links.js';
 
 export const STATUS = {
@@ -15,11 +17,6 @@ export const STATUS = {
 };
 const NEXT = { not_started: 'in_progress', in_progress: 'waiting', waiting: 'done', done: 'not_started' };
 const COLS = [['not_started', ''], ['in_progress', 'p'], ['waiting', 'w']];
-export const CATS = {
-  'Odoo': ['var(--pur-s)', 'var(--pur)'], 'Accounting': ['var(--blu-s)', 'var(--blu)'], 'GST and tax': ['var(--teal-s)', 'var(--teal)'],
-  'Audit': ['var(--amb-s)', 'var(--amb)'], 'Banking': ['var(--rose-s)', 'var(--rose)'], 'MIS': ['var(--slate-s)', 'var(--slate)']
-};
-export const catColor = c => CATS[c] || ['var(--slate-s)', 'var(--slate)'];
 const TONE = { late: ['var(--red-s)', 'var(--red)'], today: ['var(--amb-s)', 'var(--amb)'], done: ['var(--grn-s)', 'var(--grn)'], plain: ['var(--slate-s)', 'var(--mu)'] };
 const SEGS = [['open', 'Open'], ['week', 'This week'], ['late', 'Late'], ['done', 'Done']];
 
@@ -28,6 +25,7 @@ const st = { seg: 'open', person: 'all', cat: 'all', high: false, q: '', showDon
 const statusOf = w => (STATUS[w.status] ? w.status : 'not_started');
 export const isLate = (w, today = todayYmd()) => statusOf(w) !== 'done' && !!w.due_date && w.due_date < today;
 export const openWork = () => store.list('work').filter(w => statusOf(w) !== 'done');
+const openFor = id => openWork().filter(w => w.person_id === id).length;
 const isHigh = w => w.priority === 'high';
 
 function dueTag(w, today) {
@@ -133,13 +131,13 @@ export function render(ctx) {
       <button type="button" class="pcard dashed" data-act="addPerson">${icon('plus')}Add person</button>
     </nav>`;
 
-  const cats = [...new Set([...Object.keys(CATS), ...all.map(w => w.category).filter(Boolean)])];
+  const cats = filterCats(['work']);
   const isFiltered = st.q || st.cat !== 'all' || st.high;
   const sel = st.person !== 'all' ? person(st.person) : null;
   const bar = `<div class="bar" role="group" aria-label="Show and filter">
       <div class="segs" role="group" aria-label="Show">${SEGS.map(([k, l]) => `<button type="button" class="${k === 'late' && counts.late ? 'warn' : ''}" data-act="seg" data-v="${k}" aria-pressed="${st.seg === k}">${l} <span class="n">${counts[k]}</span></button>`).join('')}</div>
       <button type="button" class="tgl" data-act="high" aria-pressed="${st.high}">${icon('flag')}High only</button>
-      <label><span class="vh">Category</span><select class="chip-sel${st.cat !== 'all' ? ' on' : ''}" id="wk-cat"><option value="all">All categories</option>${cats.map(c => `<option value="${esc(c)}" ${st.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      ${pickerHTML({ id: 'wk-cat', value: st.cat, options: catOptions(cats), label: 'Category', cls: `chip-pk${st.cat !== 'all' ? ' on' : ''}` })}
       <label class="search">${icon('search')}<span class="vh">Search work</span><input id="wk-q" type="search" value="${esc(st.q)}" placeholder="Search work, people, notes" autocomplete="off"></label>
       ${isFiltered ? '<button type="button" class="btn ghost sm" data-act="clear">Clear</button>' : ''}
       ${sel ? `<button type="button" class="btn ghost sm" data-act="editPerson">${icon('pencil')}Edit ${esc(firstName(sel.name))}</button>` : ''}
@@ -228,17 +226,13 @@ export function openWorkSheet(id, defaults = {}, draft = null) {
   const today = todayYmd();
   const v = draft || (w ? { ...w } : { title: '', person_id: defaults.person_id || '', category: '', start_date: today, due_date: defaults.due_date || addDays(today, 7), priority: null, status: 'not_started', notes: '' });
   const people = listPeople();
-  const cats = [...new Set([...Object.keys(CATS), ...store.list('work').map(x => x.category).filter(Boolean)])];
   const updates = (w && w.updates) || [];
   const html = `
   <form class="tf" novalidate>
     <div class="sh-top" style="margin-bottom:0"><h2>${w ? 'Work details' : 'Allocate work'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
     <label class="fl"><span>Work</span><textarea class="inp" name="title" id="wf-title" rows="2" placeholder="e.g. Vendor ledger reconciliation, Q3">${esc(v.title)}</textarea></label>
-    <label class="fl"><span>Given to</span><select class="inp" name="person_id"><option value="">${people.length ? 'Choose a person' : 'No people yet'}</option>${personOptions(v.person_id, 'team')}<option value="__add">+ Add a person…</option></select></label>
-    <div class="fl"><span id="wf-cl">Category</span>
-      <div class="chips-row" role="group" aria-labelledby="wf-cl">${Object.keys(CATS).map(c => `<button type="button" class="chip" data-s="cat" data-v="${esc(c)}" aria-pressed="${v.category === c}">${esc(c)}</button>`).join('')}</div>
-      <input class="inp" name="category" list="wf-cats" value="${esc(v.category || '')}" placeholder="Or type another category" autocomplete="off" aria-label="Category"><datalist id="wf-cats">${cats.map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist>
-    </div>
+    <div class="fl"><span>Given to</span>${pickerHTML({ name: 'person_id', value: v.person_id, options: [...personPickOptions('team', p => [p.role, openFor(p.id) ? `${openFor(p.id)} open` : ''].filter(Boolean).join(' · ')), { value: '__add', label: 'Add a person', add: true }], placeholder: people.length ? 'Choose a person' : 'No people yet', label: 'Given to', search: people.length > 6 })}</div>
+    <div class="fl"><span id="wf-cl">Category</span>${catChipsHTML(v.category || '', 'wf-cl')}</div>
     <div class="grid2">
       <label class="fl"><span>Start date</span><input class="inp" type="date" name="start_date" value="${v.start_date || ''}"></label>
       <label class="fl"><span>Due date</span><input class="inp" type="date" name="due_date" value="${v.due_date || ''}"></label>
@@ -274,9 +268,7 @@ export function openWorkSheet(id, defaults = {}, draft = null) {
         status: (form.querySelector('[name="status"]:checked') || {}).value || 'not_started',
         notes: f.notes.value.trim()
       });
-      const markCats = () => el.querySelectorAll('[data-s="cat"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === f.category.value.trim())));
-      el.querySelectorAll('[data-s="cat"]').forEach(b => b.addEventListener('click', () => { f.category.value = f.category.value === b.dataset.v ? '' : b.dataset.v; markCats(); }));
-      f.category.addEventListener('input', markCats);
+      mountCatChips(el);
       f.title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
       f.person_id.addEventListener('change', () => {
         if (f.person_id.value !== '__add') return;
@@ -311,7 +303,7 @@ export function openWorkSheet(id, defaults = {}, draft = null) {
         const d = read();
         const showErr = (msg, field) => { err.textContent = msg; err.hidden = false; field && field.focus(); };
         if (!d.title) return showErr('Please type what the work is.', f.title);
-        if (!d.person_id) return showErr('Choose who the work is given to.', f.person_id);
+        if (!d.person_id) return showErr('Choose who the work is given to.', f.person_id.closest('.pk').querySelector('.pk-btn'));
         if (d.start_date && d.due_date && d.due_date < d.start_date) return showErr('The due date is before the start date.', f.due_date);
         if (w) {
           const was = statusOf(w);

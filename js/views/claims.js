@@ -5,6 +5,7 @@ import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
 import { todayYmd, addDays, addMonths, parseYmd, dm, dmy, dmyNum, fmtDate, plural, DOW_S, MON_S, MON_L } from '../dates.js';
 import { pageHead, empty } from '../components.js';
 import { loadXLSX } from '../xlsx.js';
+import { pickerHTML, setPickerValue } from '../picker.js';
 
 // ---------- rules from form TE-01 ----------
 export const MODES = ['Car', 'Two Wheeler', 'Bus', 'Train', 'Auto', 'Taxi', 'Flight'];
@@ -28,7 +29,15 @@ export function getCfg() {
   };
 }
 const HO = 'Head office';
-export const placeName = (code, cfg = getCfg()) => (cfg.names[code] ? `${code} · ${cfg.names[code]}` : code);
+const isHO = s => /^head\s*off/i.test(s || '') || /^HO$/i.test(s || '');
+// The app shows full names; the short code is used only on the printed TE-01 form.
+export const placeName = (code, cfg = getCfg()) => (isHO(code) ? HO : cfg.names[String(code || '').toUpperCase()] || code);
+export const placeList = (cfg = getCfg()) => Object.keys(cfg.fixed).map(code => ({ code, name: cfg.names[code] || code, tw: cfg.fixed[code].tw, car: cfg.fixed[code].car }));
+export function saveCfg(patch) {
+  const cur = getCfg();
+  const fields = { name: cur.name, dept: cur.dept, company: cur.company, address: cur.address || '', perkm: cur.perkm, fixed: cur.fixed, names: cur.names, ...patch };
+  if (store.get(CFG_ID)) store.update(CFG_ID, fields); else store.create('claimcfg', fields, { id: CFG_ID });
+}
 
 // Same calculation as the TE-01 sheet.
 export function calc(v, cfg = getCfg()) {
@@ -51,8 +60,7 @@ const rupees = n => (+n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2
 const money0 = n => '₹' + (+n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
 export function visitTitle(v, cfg = getCfg()) {
-  const isHO = s => /^head\s*off/i.test(s || '') || /^HO$/i.test(s || '');
-  const name = s => cfg.names[String(s).toUpperCase()] || s;
+  const name = s => placeName(s, cfg);
   if (isHO(v.from) && v.to) return `Visit · ${name(v.to)}${v.rt ? ' (R/T)' : ''}`;
   if (isHO(v.to) && v.from) return `Visit · ${name(v.from)}${v.rt ? ' (R/T)' : ''}`;
   return `${name(v.from || '?')} → ${name(v.to || '?')}`;
@@ -143,7 +151,7 @@ export function render(ctx) {
       <div class="stack">
         ${statusCard}
         ${history}
-        <button type="button" class="btn ghost sm" data-act="settings" style="align-self:flex-start">${icon('settings')}Claim settings and rates</button>
+        <a class="btn ghost sm" href="#/more/claims" style="align-self:flex-start">${icon('settings')}Places, rates and form details</a>
       </div>
     </div>
   </div>`;
@@ -307,7 +315,6 @@ export const actions = {
   closePreview() { st.preview = false; return true; },
   print() { printSheet(); },
   excel() { downloadExcel(); },
-  settings() { openClaimSettings(); },
   setStatus(el) {
     const c = claimRec(st.month);
     const snap = store.snapshot(c.id);
@@ -330,19 +337,19 @@ export function openVisitSheet(id, defaults = {}) {
   const cfg = getCfg();
   const codes = Object.keys(cfg.fixed);
   const v = v0 ? { ...v0 } : { date: todayYmd(), from: HO, to: '', mode: 'Car', rt: false, km: '', rate: '', actual: '', purpose: '', ...defaults };
-  const places = [HO, ...codes];
+  const placeOpts = [{ value: HO, label: HO }, ...codes.map(c => ({ value: c, label: cfg.names[c] || c, t: c }))];
+  const plain = (isHO(v.from) && (!v.to || codes.includes(String(v.to).toUpperCase()))) || (isHO(v.to) && codes.includes(String(v.from).toUpperCase()));
   const html = `
   <form class="tf" novalidate>
     <div class="sh-top" style="margin-bottom:0"><h2>${v0 ? 'Visit' : 'Add a visit'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
     <label class="fl"><span>Date</span><input class="inp" type="date" name="date" value="${v.date || ''}"></label>
-    <div class="fl"><span id="vf-tl">Going to</span><div class="chips-row" role="group" aria-labelledby="vf-tl">${codes.map(c => `<button type="button" class="chip" data-s="to" data-v="${esc(c)}" aria-pressed="${v.to === c}" title="${esc(cfg.names[c] || c)}">${esc(c)}<small>${esc(cfg.names[c] || '')}</small></button>`).join('')}</div></div>
-    <div class="ft-row">
-      <label class="fl"><span>From</span><input class="inp" name="from" list="vf-places" value="${esc(v.from || '')}" placeholder="Head office" autocomplete="off"></label>
+    <div class="fl"><span id="vf-tl">Going to</span><div class="chips-row" role="group" aria-labelledby="vf-tl">${codes.map(c => `<button type="button" class="chip" data-s="to" data-v="${esc(c)}" aria-pressed="${v.to === c}">${esc(cfg.names[c] || c)}</button>`).join('')}<button type="button" class="chip dashed" data-s="other" aria-expanded="${!plain}">${icon('plus')}Other place</button></div></div>
+    <div class="ft-row" data-s="ftrow" ${plain ? 'hidden' : ''}>
+      <div class="fl"><span>From</span>${pickerHTML({ name: 'from', value: v.from || '', options: placeOpts, placeholder: HO, label: 'From', allowNew: true })}</div>
       <button type="button" class="ibtn swap" data-s="swap" aria-label="Swap from and to" title="Swap">${icon('repeat')}</button>
-      <label class="fl"><span>To</span><input class="inp" name="to" list="vf-places" value="${esc(v.to || '')}" placeholder="e.g. PTR" autocomplete="off"></label>
-      <datalist id="vf-places">${places.map(p => `<option value="${esc(p)}">${esc(cfg.names[p] || '')}</option>`).join('')}</datalist>
+      <div class="fl"><span>To</span>${pickerHTML({ name: 'to', value: v.to || '', options: placeOpts, placeholder: 'Choose or type', label: 'To', allowNew: true })}</div>
     </div>
-    <div class="fl"><span id="vf-ml">Mode</span><div class="chips-row" role="radiogroup" aria-labelledby="vf-ml">${MODES.map(k => `<label class="rchip"><input type="radio" name="mode" value="${k}" ${v.mode === k ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></div>
+    <div class="fl"><span id="vf-ml">By</span><div class="chips-row" role="radiogroup" aria-labelledby="vf-ml">${MODES.map(k => `<label class="rchip"><input type="radio" name="mode" value="${k}" ${v.mode === k ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></div>
     <label class="chk-line" data-s="rtwrap"><input type="checkbox" name="rt" ${v.rt ? 'checked' : ''}><span>Round trip to head office (R/T): use the fixed branch charge</span></label>
     <div class="grid2" data-s="kmwrap">
       <label class="fl"><span>Km</span><input class="inp" name="km" inputmode="decimal" value="${esc(v.km ?? '')}" placeholder="e.g. 42" autocomplete="off"></label>
@@ -385,19 +392,28 @@ export function openVisitSheet(id, defaults = {}) {
         el.querySelectorAll('[data-s="to"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v.toUpperCase() === d.to.toUpperCase() || b.dataset.v.toUpperCase() === d.from.toUpperCase())));
         let txt;
         if (c.isActual) txt = c.amount ? `<b>₹${rupees(c.amount)}</b><span>actual cost by ${esc(d.mode.toLowerCase())}</span>` : `<span>Enter the actual cost of the ${esc(d.mode.toLowerCase() || 'trip')}</span>`;
-        else if (c.isFixed) txt = `<b>₹${rupees(c.amount)}</b><span>fixed charge, ${esc(c.code)} round trip by ${esc(d.mode.toLowerCase())}</span>`;
+        else if (c.isFixed) txt = `<b>₹${rupees(c.amount)}</b><span>fixed charge, ${esc(placeName(c.code, cfg))} round trip by ${esc(d.mode.toLowerCase())}</span>`;
         else txt = c.amount ? `<b>₹${rupees(c.amount)}</b><span>${d.km ? `${esc(d.km)} km × ₹${esc(String(c.rate))}` : `rate ₹${esc(String(c.rate))}`}</span>` : `<span>Enter the kilometres${d.mode ? ` (₹${cfg.perkm[d.mode] || 0}/km)` : ''}</span>`;
         el.querySelector('[data-s="amt"]').innerHTML = txt;
       };
       update();
       form.addEventListener('input', e => { if (e.target.name === 'rt') rtTouched = true; update(); });
       form.addEventListener('change', e => { if (e.target.name === 'rt') rtTouched = true; update(); });
+      const pkFrom = f.from.closest('.pk'), pkTo = f.to.closest('.pk');
       el.querySelectorAll('[data-s="to"]').forEach(b => b.addEventListener('click', () => {
-        if (!f.from.value.trim()) f.from.value = HO;
-        if (/^head\s*off/i.test(f.to.value.trim()) && !/^head\s*off/i.test(f.from.value.trim())) f.from.value = b.dataset.v; else f.to.value = b.dataset.v;
+        if (!f.from.value.trim()) setPickerValue(pkFrom, HO);
+        if (isHO(f.to.value.trim()) && !isHO(f.from.value.trim())) setPickerValue(pkFrom, b.dataset.v);
+        else { setPickerValue(pkTo, b.dataset.v); if (!isHO(f.from.value.trim())) setPickerValue(pkFrom, HO); }
         update();
       }));
-      el.querySelector('[data-s="swap"]').addEventListener('click', () => { const a = f.from.value; f.from.value = f.to.value; f.to.value = a; update(); });
+      const other = el.querySelector('[data-s="other"]');
+      other.addEventListener('click', () => {
+        const row = el.querySelector('[data-s="ftrow"]');
+        row.hidden = !row.hidden;
+        other.setAttribute('aria-expanded', String(!row.hidden));
+        if (!row.hidden) pkTo.querySelector('.pk-btn').focus();
+      });
+      el.querySelector('[data-s="swap"]').addEventListener('click', () => { const a = f.from.value; setPickerValue(pkFrom, f.to.value); setPickerValue(pkTo, a); update(); });
       const del = el.querySelector('[data-s="delete"]');
       if (del) del.addEventListener('click', () => {
         const snap = store.snapshot(v0.id);
@@ -410,8 +426,9 @@ export function openVisitSheet(id, defaults = {}) {
         const d = read();
         const showErr = (msg, field) => { err.textContent = msg; err.hidden = false; field && field.focus(); };
         if (!d.date) return showErr('Pick the date of the visit.', f.date);
-        if (!d.from) return showErr('Where did the journey start?', f.from);
-        if (!d.to) return showErr('Where did you go?', f.to);
+        const openRow = () => { el.querySelector('[data-s="ftrow"]').hidden = false; other.setAttribute('aria-expanded', 'true'); };
+        if (!d.from) { openRow(); return showErr('Where did the journey start?', pkFrom.querySelector('.pk-btn')); }
+        if (!d.to) return showErr('Where did you go? Tap a place above, or Other place.');
         if (!d.mode) return showErr('Pick the mode of travel.');
         const c = calc(d, cfg);
         if (c.isActual && !(+d.actual > 0)) return showErr('Enter the actual cost.', f.actual);
@@ -429,52 +446,74 @@ export function openVisitSheet(id, defaults = {}) {
   });
 }
 
-// ---------- claim settings ----------
-function openClaimSettings() {
+// ---------- one place, from Settings > Claims ----------
+export function openPlaceSheet(code0) {
   const cfg = getCfg();
-  const codes = Object.keys(cfg.fixed);
+  const has = code0 && cfg.fixed[code0];
+  const v = has ? { code: code0, name: cfg.names[code0] || '', tw: cfg.fixed[code0].tw, car: cfg.fixed[code0].car } : { code: '', name: '', tw: '', car: '' };
   const html = `
   <form class="tf" novalidate>
-    <div class="sh-top" style="margin-bottom:0"><div><h2>Claim settings</h2><div class="sub">Used on the TE-01 form and for new visits</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+    <div class="sh-top" style="margin-bottom:0"><div><h2>${has ? 'Edit place' : 'Add a place'}</h2><div class="sub">Fixed charge for a round trip from head office</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+    <label class="fl"><span>Full name</span><input class="inp" name="name" id="pl-name" value="${esc(v.name)}" placeholder="e.g. Pottore" autocomplete="off"></label>
+    <label class="fl"><span>Short code, on the printed form only</span><input class="inp" name="code" value="${esc(v.code)}" placeholder="e.g. PTR" autocomplete="off" autocapitalize="characters" maxlength="8" style="text-transform:uppercase"></label>
     <div class="grid2">
-      <label class="fl"><span>Name</span><input class="inp" name="name" value="${esc(cfg.name)}" autocomplete="off"></label>
-      <label class="fl"><span>Department</span><input class="inp" name="dept" value="${esc(cfg.dept)}" autocomplete="off"></label>
+      <label class="fl"><span>Car (₹)</span><input class="inp" name="car" inputmode="decimal" value="${esc(v.car)}" placeholder="e.g. 330"></label>
+      <label class="fl"><span>Two wheeler (₹)</span><input class="inp" name="tw" inputmode="decimal" value="${esc(v.tw)}" placeholder="e.g. 130"></label>
     </div>
-    <label class="fl"><span>Company (Excel heading)</span><input class="inp" name="company" value="${esc(cfg.company)}" autocomplete="off"></label>
-    <label class="fl"><span>Address line (Excel heading)</span><input class="inp" name="address" value="${esc(cfg.address || '')}" placeholder="Optional" autocomplete="off"></label>
-    <div class="grid2">
-      <label class="fl"><span>Car (₹ per km)</span><input class="inp" name="car" inputmode="decimal" value="${esc(cfg.perkm['Car'])}"></label>
-      <label class="fl"><span>Two wheeler (₹ per km)</span><input class="inp" name="tw" inputmode="decimal" value="${esc(cfg.perkm['Two Wheeler'])}"></label>
-    </div>
-    <div class="fl"><span>Fixed charges, branch ⇄ head office round trip (₹)</span>
-      <table class="fx-tbl"><thead><tr><th>Place</th><th>Name</th><th>2-wheeler</th><th>Car</th></tr></thead><tbody>
-      ${codes.map(c => `<tr><td><b>${esc(c)}</b></td><td><input class="inp sm" name="n_${esc(c)}" value="${esc(cfg.names[c] || '')}" aria-label="Name of ${esc(c)}"></td><td><input class="inp sm" name="tw_${esc(c)}" inputmode="decimal" value="${esc(cfg.fixed[c].tw)}" aria-label="${esc(c)} two wheeler"></td><td><input class="inp sm" name="car_${esc(c)}" inputmode="decimal" value="${esc(cfg.fixed[c].car)}" aria-label="${esc(c)} car"></td></tr>`).join('')}
-      </tbody></table></div>
-    <div class="note">${icon('info')}<span>Visits already saved keep the amount worked out when they were added. Chennai and Thiruvallur are not listed: they have no travel claims.</span></div>
     <p class="ferr" data-s="err" role="alert" hidden></p>
-    <div class="sh-acts"><span class="sp"></span><button type="button" class="btn" data-s="close">Cancel</button><button type="submit" class="btn primary">Save</button></div>
+    <div class="sh-acts">
+      ${has ? `<button type="button" class="btn danger" data-s="delete">${icon('trash')}Remove</button>` : ''}
+      <span class="sp"></span>
+      <button type="button" class="btn" data-s="close">Cancel</button>
+      <button type="submit" class="btn primary">${has ? 'Save' : 'Add place'}</button>
+    </div>
   </form>`;
   openSheet(html, {
-    label: 'Claim settings',
+    label: has ? 'Edit place' : 'Add a place',
+    focus: has ? null : '#pl-name',
     onMount(el) {
       const form = el.querySelector('form');
       const f = form.elements;
       const err = el.querySelector('[data-s="err"]');
+      const showErr = (msg, field) => { err.textContent = msg; err.hidden = false; field && field.focus(); };
+      const del = el.querySelector('[data-s="delete"]');
+      if (del) del.addEventListener('click', () => {
+        const cur = getCfg();
+        if (Object.keys(cur.fixed).length <= 1) { showErr('Keep at least one place.'); return; }
+        const before = { fixed: cur.fixed, names: cur.names };
+        const fixed = { ...cur.fixed }; delete fixed[code0];
+        const names = { ...cur.names }; delete names[code0];
+        saveCfg({ fixed, names });
+        closeSheet();
+        toast(`${v.name || code0} removed`, { actionLabel: 'Undo', action: () => saveCfg(before) });
+      });
       form.addEventListener('submit', e => {
         e.preventDefault();
         const num = x => { const n = parseFloat(String(x).replace(/[^\d.]/g, '')); return isNaN(n) ? null : n; };
+        const name = f.name.value.trim();
+        const code = f.code.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
         const car = num(f.car.value), tw = num(f.tw.value);
-        if (car === null || tw === null) { err.textContent = 'Enter the per km rates.'; err.hidden = false; return; }
-        const fixed = {}, names = {};
-        for (const c of codes) {
-          const a = num(f[`tw_${c}`].value), b = num(f[`car_${c}`].value);
-          if (a === null || b === null) { err.textContent = `Enter both charges for ${c}.`; err.hidden = false; return; }
-          fixed[c] = { tw: a, car: b };
-          names[c] = f[`n_${c}`].value.trim();
+        if (!name) return showErr('Type the full name of the place.', f.name);
+        if (code.length < 2) return showErr('Type a short code of 2 to 8 letters, as on the TE-01 form.', f.code);
+        const cur = getCfg();
+        if (code !== code0 && cur.fixed[code]) return showErr(`${code} is already used for ${cur.names[code] || code}.`, f.code);
+        if (car === null || tw === null) return showErr('Enter both charges.', car === null ? f.car : f.tw);
+        const fixed = {}, names = { ...cur.names };
+        for (const k of Object.keys(cur.fixed)) fixed[k === code0 ? code : k] = k === code0 ? { tw, car } : cur.fixed[k];
+        if (!has) fixed[code] = { tw, car };
+        if (has && code !== code0) {
+          delete names[code0];
+          // saved visits keep pointing at the place
+          for (const x of store.list('visit')) {
+            const p = {};
+            if (String(x.from || '').toUpperCase() === code0) p.from = code;
+            if (String(x.to || '').toUpperCase() === code0) p.to = code;
+            if (Object.keys(p).length) store.update(x.id, p);
+          }
         }
-        const fields = { name: f.name.value.trim() || 'Nilin', dept: f.dept.value.trim(), company: f.company.value.trim() || 'Star Pipes and Fittings', address: f.address.value.trim(), perkm: { 'Car': car, 'Two Wheeler': tw }, fixed, names };
-        if (store.get(CFG_ID)) store.update(CFG_ID, fields); else store.create('claimcfg', fields, { id: CFG_ID });
-        toast('Claim settings saved');
+        names[code] = name;
+        saveCfg({ fixed, names });
+        toast(has ? 'Place saved' : `${name} added`);
         closeSheet();
       });
     }

@@ -3,11 +3,12 @@
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet } from '../ui.js';
 import { todayYmd, addDays, addMonths, diffDays, parseYmd, dm, dmy, plural, MON_S } from '../dates.js';
-import { pageHead, empty, financeTabs } from '../components.js';
+import { pageHead, empty } from '../components.js';
+import { pickerHTML } from '../picker.js';
 import { fmtINR, fmtShort, parseAmount, amountInput } from '../money.js';
 import { syncLinked, linkedTasks, undoable } from '../links.js';
 import { docsHTML, mountDocs } from '../files.js';
-import { BANKS, deleteWithFiles } from './facilities.js';
+import { deleteWithFiles, finTabs, bankOptions } from './facilities.js';
 
 const st = { asOn: null, showClosed: false };
 
@@ -139,12 +140,12 @@ export function render(ctx) {
     ${missing ? `<div class="note">${icon('info')}<span>${plural(missing, 'loan')} ${missing === 1 ? 'has' : 'have'} no outstanding entered on or before ${esc(dmy(asOn))}, so ${missing === 1 ? 'it is' : 'they are'} not in the total.</span></div>` : ''}
     <div class="list" style="margin-top:16px">${active.map(l => loanCard(l, asOn)).join('')}</div>
     ${closed.length ? `<button type="button" class="btn ghost sm" data-act="toggleClosed" style="margin-top:14px">${st.showClosed ? 'Hide' : 'Show'} closed loans (${closed.length})</button>${st.showClosed ? `<div class="list" style="margin-top:10px">${closed.map(l => loanCard(l, asOn)).join('')}</div>` : ''}` : ''}
-    ${ndocs ? `<p class="hint" style="margin-top:14px">${icon('clip')}<span>${plural(ndocs, 'document')} attached · all documents are listed under <a href="#/facilities" data-act="docsTab">Facilities</a></span></p>` : ''}`;
+    ${ndocs ? `<p class="hint" style="margin-top:14px">${icon('clip')}<span>${plural(ndocs, 'document')} attached · all documents are listed under <a href="#/facilities/docs">Documents</a></span></p>` : ''}`;
   }
   const sub = all.length ? `${fmtShort(totOut)} outstanding as on ${dm(asOn)} · ${plural(active.length, 'loan')}` : 'Each loan in detail, with outstanding as on any date';
   return `
   ${pageHead({ title: 'Term loans', sub, action: `<button type="button" class="hadd" data-act="newLoan" aria-label="Add loan">${icon('plus')}<span class="hide-phone">Add loan</span></button>` })}
-  <div class="page narrow">${financeTabs('loans')}<div style="margin-top:6px">${body}</div></div>`;
+  <div class="page">${finTabs('loans')}<div class="fin-body narrow">${body}</div></div>`;
 }
 
 export const actions = {
@@ -153,7 +154,6 @@ export const actions = {
   asOnToday() { st.asOn = todayYmd(); return true; },
   asOnMonthEnd() { const t = todayYmd(); st.asOn = addDays(`${t.slice(0, 7)}-01`, -1); return true; },
   toggleClosed() { st.showClosed = !st.showClosed; return true; },
-  docsTab() { sessionStorage.setItem('stardesk.factab', 'docs'); }
 };
 export function onChange(e, ctx) { if (e.target.id === 'ln-ason' && e.target.value) { st.asOn = e.target.value; ctx.render(); } }
 
@@ -244,13 +244,12 @@ export function openLoanForm(id) {
   if (id && !l) return;
   const today = todayYmd();
   const v = l ? { ...l } : { lender: '', name: '', account_no: '', sanction_amount: null, sanction_date: '', disbursed_amount: null, rate: '', tenure_months: '', emi_amount: null, emi_day: '', start_date: '', end_date: '', emi_reminder: true, security: '', notes: '' };
-  const banks = [...new Set([...store.list('loan').map(x => x.lender), ...store.list('facility').map(x => x.bank), ...BANKS].filter(Boolean))];
   const amtField = (name, label, val, ph) => `<label class="fl"><span>${label}</span><input class="inp" name="${name}" inputmode="decimal" value="${esc(amountInput(val))}" placeholder="${ph}" autocomplete="off"><small class="hint amt-hint" data-amt="${name}" style="margin:0"></small></label>`;
   const html = `
   <form class="tf" novalidate>
     <div class="sh-top" style="margin-bottom:0"><h2>${l ? 'Edit loan' : 'Add a term loan'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
     <div class="grid2">
-      <label class="fl"><span>Lender</span><input class="inp" name="lender" id="lf-lender" list="lf-banks" value="${esc(v.lender)}" placeholder="e.g. State Bank of India" autocomplete="off"><datalist id="lf-banks">${banks.map(b => `<option value="${esc(b)}"></option>`).join('')}</datalist></label>
+      <div class="fl"><span>Lender</span>${pickerHTML({ name: 'lender', value: v.lender, options: bankOptions(), placeholder: 'Choose the lender', label: 'Lender', allowNew: true })}</div>
       <label class="fl"><span>Loan for</span><input class="inp" name="name" value="${esc(v.name || '')}" placeholder="e.g. Machinery, Minalur plant" autocomplete="off"></label>
     </div>
     <div class="grid2">
@@ -289,7 +288,7 @@ export function openLoanForm(id) {
   </form>`;
   openSheet(html, {
     label: l ? 'Edit loan' : 'Add a term loan',
-    focus: l ? null : '#lf-lender',
+    focus: l ? null : '.pk-btn',
     onMount(el) {
       const form = el.querySelector('form');
       const fe = form.elements;
@@ -313,7 +312,7 @@ export function openLoanForm(id) {
           emi_amount: parseAmount(fe.emi_amount.value), emi_day: num(fe.emi_day.value), start_date: fe.start_date.value || null, end_date: fe.end_date.value || null,
           emi_reminder: fe.emi_reminder.checked, security: fe.security.value.trim(), notes: fe.notes.value.trim()
         };
-        if (!fields.lender) return showErr('Type the lender.', fe.lender);
+        if (!fields.lender) return showErr('Choose the lender, or type its name in the search box.', form.querySelector('.pk-btn'));
         if (fields.sanction_amount === null || isNaN(fields.sanction_amount) || fields.sanction_amount <= 0) return showErr('Type the sanctioned amount, e.g. 5 cr.', fe.sanction_amount);
         for (const k of ['disbursed_amount', 'emi_amount']) if (fields[k] !== null && isNaN(fields[k])) return showErr('Check the amounts: type numbers like 7.5 L or 750000.', fe[k]);
         if (fields.emi_day !== null && (fields.emi_day < 1 || fields.emi_day > 31)) return showErr('The EMI day must be between 1 and 31.', fe.emi_day);

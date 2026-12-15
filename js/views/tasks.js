@@ -6,6 +6,8 @@ import { byTime, isOverdue, PRIO_RANK, sourceOf } from '../tasks.js';
 import { taskRow, pointsRow, pageHead, empty } from '../components.js';
 import { moveToToday } from '../actions.js';
 import { pointDays, namesLabel } from '../pointsdata.js';
+import { pickerHTML } from '../picker.js';
+import { filterCats, catOptions } from '../cats.js';
 
 const st = { seg: 'today', q: '', high: false, cat: 'all', showDone: false };
 const SEGS = [['today', 'Today'], ['upcoming', 'Upcoming'], ['anytime', 'No date'], ['done', 'Done']];
@@ -45,7 +47,7 @@ export function render(ctx) {
     anytime: open.filter(t => !t.due_date).length,
     done: null
   };
-  const cats = [...new Set(all.map(t => t.category).filter(Boolean))].sort();
+  const cats = filterCats(['task']).filter(n => all.some(t => (t.category || '') === n));
   if (st.cat !== 'all' && !cats.includes(st.cat)) st.cat = 'all';
 
   const shown = all.filter(match);
@@ -135,7 +137,7 @@ export function render(ctx) {
         ${SEGS.map(([k, l]) => `<button type="button" class="${k === 'today' && lateN ? 'warn' : ''}" data-act="seg" data-v="${k}" aria-pressed="${st.seg === k}">${l}${counts[k] !== null ? ` <span class="n">${counts[k]}</span>` : ''}</button>`).join('')}
       </div>
       <button type="button" class="tgl" data-act="high" aria-pressed="${st.high}">${icon('flag')}High only</button>
-      ${cats.length ? `<label><span class="vh">Category</span><select class="chip-sel${st.cat !== 'all' ? ' on' : ''}" id="tk-cat"><option value="all">All categories</option>${cats.map(c => `<option value="${esc(c)}" ${st.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>` : ''}
+      ${cats.length ? `${pickerHTML({ id: 'tk-cat', value: st.cat, options: catOptions(cats), label: 'Category', cls: `chip-pk${st.cat !== 'all' ? ' on' : ''}` })}` : ''}
       <label class="search">${icon('search')}<span class="vh">Search tasks</span><input id="tk-q" type="search" value="${esc(st.q)}" placeholder="Search tasks and notes" autocomplete="off"></label>
       ${filtered ? '<button type="button" class="btn ghost sm" data-act="clear">Clear</button>' : ''}
     </div>

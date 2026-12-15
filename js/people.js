@@ -31,15 +31,13 @@ export const listPeople = group => store.list('person').filter(p => !group || p.
 export const person = id => (id ? store.get(id) : null);
 export const personName = id => (person(id) || {}).name || 'Someone';
 
-// <option>s for a person picker: the given group first, then everyone else.
-export function personOptions(selected, firstGroup = 'team') {
+// Choices for a person picker, grouped, the given group first. sub(p) can add a line under each name.
+export function personPickOptions(firstGroup = 'team', sub = null) {
   const all = listPeople();
-  const first = all.filter(p => p.group === firstGroup);
-  const rest = all.filter(p => p.group !== firstGroup);
-  const opt = p => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)}${p.role ? ' · ' + esc(p.role) : ''}</option>`;
-  let h = first.map(opt).join('');
-  if (rest.length) h += `<optgroup label="Others">${rest.map(opt).join('')}</optgroup>`;
-  return h;
+  const order = [firstGroup, ...GROUP_ORDER.filter(g => g !== firstGroup)];
+  const out = [];
+  for (const g of order) for (const p of all.filter(x => (x.group || 'other') === g)) out.push({ value: p.id, label: p.name, sub: sub ? sub(p) : (p.role || ''), avatar: avatar(p, 'sm'), group: GROUPS[g], t: p.role || '' });
+  return out;
 }
 
 // Everyone in one list (from Settings), grouped, with add and edit.
@@ -60,15 +58,16 @@ export function openPeopleManager() {
 }
 
 // onSaved / onCancel let another sheet open this one and then take over again.
-export function openPersonSheet(id, { group = 'team', onSaved = null, onCancel = null, usage = '' } = {}) {
+export function openPersonSheet(id, { group = 'team', onSaved = null, onCancel = null, usage = '', focus = null } = {}) {
   const p = id ? store.get(id) : null;
-  const v = p ? { ...p } : { name: '', role: '', group };
+  const v = p ? { ...p } : { name: '', role: '', group, email: '' };
   const html = `
   <form class="tf" novalidate>
     <div class="sh-top" style="margin-bottom:0"><h2>${p ? 'Edit person' : 'Add a person'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
     <label class="fl"><span>Name</span><input class="inp" name="name" id="pf-name" value="${esc(v.name)}" placeholder="e.g. Arun Kumar" autocomplete="off"></label>
     <label class="fl"><span>Role or designation</span><input class="inp" name="role" value="${esc(v.role || '')}" placeholder="e.g. Accountant, MD, Statutory auditor" autocomplete="off"></label>
     <div class="fl"><span id="pf-gl">Group</span><div class="segc" role="radiogroup" aria-labelledby="pf-gl">${['team', 'management', 'auditors', 'other'].map(k => `<label><input type="radio" name="group" value="${k}" ${v.group === k ? 'checked' : ''}><span>${GROUPS[k]}</span></label>`).join('')}</div></div>
+    <label class="fl"><span>Email, for Meet invites</span><input class="inp" type="email" name="email" id="pf-email" value="${esc(v.email || '')}" placeholder="Optional, e.g. arun@starpipe.in" autocomplete="off" inputmode="email"><small class="hint" style="margin:0">Points adds this person to the Google Calendar invite when you schedule a Meet.</small></label>
     ${usage ? `<div class="note">${icon('info')}<span>${esc(usage)}</span></div>` : ''}
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">
@@ -80,7 +79,7 @@ export function openPersonSheet(id, { group = 'team', onSaved = null, onCancel =
   </form>`;
   openSheet(html, {
     label: p ? 'Edit person' : 'Add a person',
-    focus: p ? null : '#pf-name',
+    focus: focus === 'email' ? '#pf-email' : p ? null : '#pf-name',
     onMount(el) {
       const form = el.querySelector('form');
       const err = el.querySelector('[data-s="err"]');
@@ -97,7 +96,9 @@ export function openPersonSheet(id, { group = 'team', onSaved = null, onCancel =
         e.preventDefault();
         const name = form.elements.name.value.trim();
         if (!name) { err.textContent = 'Please type a name.'; err.hidden = false; form.elements.name.focus(); return; }
-        const fields = { name, role: form.elements.role.value.trim(), group: (form.querySelector('[name="group"]:checked') || {}).value || 'team' };
+        const email = form.elements.email.value.trim();
+        if (email && !/^\S+@\S+\.\S+$/.test(email)) { err.textContent = 'That email does not look right. Check it, or leave it empty.'; err.hidden = false; form.elements.email.focus(); return; }
+        const fields = { name, role: form.elements.role.value.trim(), group: (form.querySelector('[name="group"]:checked') || {}).value || 'team', email };
         let rec;
         if (p) { rec = store.update(p.id, fields); toast('Saved'); }
         else {

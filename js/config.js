@@ -7,5 +7,5 @@ export const CONFIG = {
   // (Alerts while the app is closed need no setting here: the app asks Supabase for the public key.)
   userName: 'Nilin',
   userTitle: 'Head of Finance',
-  version: '1.3.0'
+  version: '1.4.0'
 };

@@ -2,8 +2,9 @@
 // totals by type and bank, and a renewal reminder each year.
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
-import { todayYmd, addDays, addMonths, diffDays, dm, dmy, plural } from '../dates.js';
-import { pageHead, empty, financeTabs } from '../components.js';
+import { todayYmd, addDays, addMonths, diffDays, parseYmd, dm, dmy, plural, MON_S } from '../dates.js';
+import { pageHead, empty } from '../components.js';
+import { pickerHTML } from '../picker.js';
 import { fmtINR, fmtShort, parseAmount, amountInput } from '../money.js';
 import { syncLinked, removeLinked, undoable } from '../links.js';
 import { docsHTML, mountDocs, purge, open as openDoc, fmtSize } from '../files.js';
@@ -20,7 +21,6 @@ export const FTYPES = {
 export const BANKS = ['State Bank of India', 'Federal Bank', 'South Indian Bank', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Canara Bank', 'Union Bank of India', 'Bank of Baroda', 'Indian Bank', 'Indian Overseas Bank', 'Kotak Mahindra Bank', 'IDBI Bank', 'CSB Bank', 'Dhanlaxmi Bank', 'ESAF Small Finance Bank', 'Kerala Gramin Bank', 'SIDBI', 'Kerala Financial Corporation', 'KSIDC', 'Tata Capital', 'Bajaj Finance'];
 const REMIND_DAYS = [15, 30, 45, 60, 90];
 
-const st = { tab: 'list' };
 const typeOf = f => (FTYPES[f.type] ? f.type : 'OTHER');
 const typeName = f => (typeOf(f) === 'OTHER' && f.type_other ? f.type_other : FTYPES[typeOf(f)][0]);
 export const facLabel = f => `${f.bank || 'Bank'} · ${typeOf(f) === 'OTHER' ? typeName(f) : typeOf(f)}`;
@@ -89,46 +89,111 @@ function docsTab() {
   </div></section>`).join('');
 }
 
+// Finance tabs, shared with Term loans: Summary, one per type in use, Term loans, Documents.
+const MAIN_TYPES = ['CC', 'LC', 'BG'];
+export function finTabs(active) {
+  const all = store.list('facility');
+  const types = Object.keys(FTYPES).filter(k => MAIN_TYPES.includes(k) || all.some(f => typeOf(f) === k));
+  const n = k => all.filter(f => typeOf(f) === k).length;
+  const loans = store.list('loan').filter(l => !l.closed).length;
+  const ndocs = [...all, ...store.list('loan')].reduce((s, r) => s + (r.documents || []).length, 0);
+  const a = (href, key, label, count, color) => `<a href="${href}" ${active === key ? 'aria-current="page"' : ''}>${color ? `<i class="fdot" style="background:${color}"></i>` : ''}${esc(label)}${count !== null ? ` <span class="n">${count}</span>` : ''}</a>`;
+  return `<nav class="segs fin-tabs" aria-label="Finance sections">
+    ${a('#/facilities', 'summary', 'Summary', null)}
+    ${types.map(k => a(`#/facilities/${k.toLowerCase()}`, k, FTYPES[k][0], n(k), FTYPES[k][1])).join('')}
+    ${a('#/loans', 'loans', 'Term loans', loans, 'var(--grn)')}
+    ${a('#/facilities/docs', 'docs', 'Documents', ndocs)}
+  </nav>`;
+}
+
+// latest outstanding entered on or before the date (same rule as Term loans)
+const loanOut = (l, d) => { const b = (l.balances || []).filter(x => x.as_on && x.as_on <= d).sort((x, y) => x.as_on.localeCompare(y.as_on)).pop(); return b ? +b.outstanding || 0 : null; };
+
+function summaryBody(all, today) {
+  if (!all.length) return `<div style="margin-top:18px">${empty('No facilities yet', 'Add each bank limit: cash credit, LC, BG and so on, with its sanction letter and renewal date.', `<button type="button" class="btn sm primary" data-act="newFac">${icon('plus')}Add a facility</button>`)}</div>`;
+  const { byType, grand } = totals(all);
+  const banks = [...new Set(all.map(f => f.bank || 'Bank'))].sort();
+  const types = Object.keys(FTYPES).filter(k => byType[k]);
+  const loans = store.list('loan').filter(l => !l.closed);
+  const outs = loans.map(l => loanOut(l, today)).filter(x => x !== null);
+  const loanTot = outs.reduce((s, x) => s + x, 0);
+  const emi = loans.reduce((s, l) => s + (+l.emi_amount || 0), 0);
+
+  const hero = `<section class="fin-hero" aria-label="Total sanctioned">
+      <div><p class="k">Total sanctioned</p><p class="v">${esc(fmtShort(grand))}</p><p class="s">${esc(fmtINR(grand))} · ${plural(all.filter(f => !f.is_sublimit).length, 'facility').replace('facilitys', 'facilities')} with ${plural(banks.length, 'bank')}</p></div>
+      ${loans.length ? `<a class="fin-hero-r" href="#/loans"><p class="k">Plus term loans</p><p class="v2">${outs.length ? esc(fmtShort(loanTot)) : '—'}</p><p class="s">${outs.length ? `outstanding as on ${esc(dm(today))}` : 'outstanding not entered'}</p></a>` : ''}
+    </section>`;
+  const tiles = `<div class="fin-types">${types.map(k => {
+    const fs = all.filter(f => typeOf(f) === k);
+    const bs = [...new Set(fs.map(f => f.bank || 'Bank'))];
+    return `<a class="ftile" href="#/facilities/${k.toLowerCase()}" style="--c:${FTYPES[k][1]}"><small>${esc(FTYPES[k][0])}</small><b>${esc(fmtShort(byType[k].sum))}</b><span>${plural(fs.length, 'facility').replace('facilitys', 'facilities')} · ${bs.length === 1 ? esc(bs[0]) : bs.length + ' banks'}</span></a>`;
+  }).join('')}</div>`;
+  const cell = (fs, k) => { const s = fs.filter(f => typeOf(f) === k).reduce((x, f) => x + (+f.limit || 0), 0); return s ? `<td class="num">${esc(fmtShort(s))}</td>` : '<td class="num nil">—</td>'; };
+  const table = `<section class="card fin-bank" aria-labelledby="fin-bank-h">
+      <h2 id="fin-bank-h" class="fin-h2">By bank</h2>
+      <div class="bt-wrap"><table class="bt">
+        <thead><tr><th scope="col">Bank</th>${types.map(k => `<th scope="col" class="num" style="color:${FTYPES[k][1]}">${esc(k === 'OTHER' ? 'Other' : k)}</th>`).join('')}<th scope="col" class="num">Total</th></tr></thead>
+        <tbody>${banks.map(b => { const fs = all.filter(f => (f.bank || 'Bank') === b); const tot = fs.filter(f => !f.is_sublimit).reduce((s, f) => s + (+f.limit || 0), 0); return `<tr><th scope="row">${esc(b)}</th>${types.map(k => cell(fs, k)).join('')}<td class="num strong">${esc(fmtShort(tot))}</td></tr>`; }).join('')}</tbody>
+        <tfoot><tr><th scope="row">Total</th>${types.map(k => `<td class="num">${esc(fmtShort(byType[k].sum))}</td>`).join('')}<td class="num or">${esc(fmtShort(grand))}</td></tr></tfoot>
+      </table></div>
+      ${all.some(f => f.is_sublimit) ? '<p class="hint" style="margin:10px 4px 6px">Sub-limits count in their type but not in the totals.</p>' : ''}
+    </section>`;
+
+  const ren = all.filter(f => f.renewal_date && diffDays(today, f.renewal_date) <= 400).sort((a, b) => a.renewal_date.localeCompare(b.renewal_date)).slice(0, 6);
+  const renCard = `<section class="card fin-side-c" aria-labelledby="fin-ren-h">
+      <h2 id="fin-ren-h" class="fin-h2">Renewals</h2>
+      ${ren.length ? `<div class="ren-l">${ren.map(f => { const t = renewalTag(f, today); const d = parseYmd(f.renewal_date); const n = diffDays(today, f.renewal_date); const tone = t[3] === 'late' ? 'late' : t[3] === 'soon' ? 'soon' : ''; return `<button type="button" class="ren-r" data-act="openFac" data-id="${f.id}"><span class="ren-d ${tone}"><b>${String(d.getDate()).padStart(2, '0')}</b><small>${MON_S[d.getMonth()]}</small></span><span class="ren-t"><b>${esc(f.bank || 'Bank')} · ${esc(typeOf(f) === 'OTHER' ? typeName(f) : typeOf(f))} ${esc(fmtShort(f.limit))}</b><small>${n < 0 ? `Overdue by ${plural(-n, 'day')}` : n === 0 ? 'Renews today' : `Renews in ${plural(n, 'day')}`} · reminder ${f.remind_days || 30} days before</small></span>${tone ? `<span class="ren-tag ${tone}">${tone === 'late' ? 'Late' : 'Soon'}</span>` : ''}</button>`; }).join('')}</div>` : '<p class="hint">No renewal dates entered yet. Open a facility and add its renewal date.</p>'}
+    </section>`;
+  const loanCard = `<section class="card fin-side-c" aria-labelledby="fin-tl-h">
+      <h2 id="fin-tl-h" class="fin-h2">Term loans</h2>
+      ${loans.length ? `<p class="fin-big">${outs.length ? esc(fmtShort(loanTot)) : '—'}</p><p class="hint" style="margin:2px 0 0">${outs.length ? `outstanding as on ${esc(dmy(today))}` : 'outstanding not entered yet'}</p>
+        <dl class="fin-kv"><div><dt>Active loans</dt><dd>${loans.length}</dd></div>${emi ? `<div><dt>EMIs a month</dt><dd>${esc(fmtShort(emi))}</dd></div>` : ''}</dl>` : '<p class="hint">No term loans yet.</p>'}
+      <a class="btn sm" href="#/loans" style="margin-top:12px">${icon('trend')}Open term loans</a>
+    </section>`;
+  return `<div class="fin-grid"><div class="fin-main">${hero}${tiles}${table}</div><aside class="fin-side">${renCard}${loanCard}</aside></div>`;
+}
+
+function typeBody(all, k, today) {
+  const fs = all.filter(f => typeOf(f) === k);
+  const name = FTYPES[k][0];
+  if (!fs.length) return `<div style="margin-top:18px">${empty(`No ${name.toLowerCase()} yet`, `Add each ${name.toLowerCase()} limit with its bank, sanction letter and renewal date.`, `<button type="button" class="btn sm primary" data-act="newFac" data-type="${k}">${icon('plus')}Add ${esc(name.toLowerCase())}</button>`)}</div>`;
+  const tot = fs.filter(f => !f.is_sublimit).reduce((s, f) => s + (+f.limit || 0), 0);
+  const banks = [...new Set(fs.map(f => f.bank || 'Bank'))].sort();
+  const due = fs.filter(f => { const t = renewalTag(f, today); return t && t[3] !== 'later'; });
+  const hero = `<section class="type-hero" style="--c:${FTYPES[k][1]}"><p class="k">Total ${esc(name.toLowerCase())}</p><p class="v">${esc(fmtShort(tot))}</p><p class="s">${esc(fmtINR(tot))} · ${plural(fs.length, 'facility').replace('facilitys', 'facilities')} · ${plural(banks.length, 'bank')}${due.length ? ` · <span class="amb">${due.length} renewal${due.length > 1 ? 's' : ''} due</span>` : ''}</p></section>`;
+  const groups = banks.map(b => {
+    const bs = fs.filter(f => (f.bank || 'Bank') === b);
+    const t = bs.filter(f => !f.is_sublimit).reduce((s, f) => s + (+f.limit || 0), 0);
+    return `<section class="grp"><div class="grp-h">${esc(b)} <span class="n">${bs.length}</span><span class="grp-amt">${esc(fmtShort(t))}</span></div><div class="list">${bs.map(f => facCard(f, today)).join('')}</div></section>`;
+  }).join('');
+  return `${hero}${groups}<button type="button" class="pcard dashed" data-act="newFac" data-type="${k}" style="margin-top:16px">${icon('plus')}Add ${esc(name.toLowerCase())}</button>`;
+}
+
 export function render(ctx) {
   const today = ctx.today;
   const jump = sessionStorage.getItem('stardesk.factab');
-  if (jump) { st.tab = jump; sessionStorage.removeItem('stardesk.factab'); }
+  if (jump) { sessionStorage.removeItem('stardesk.factab'); if (jump === 'docs') { location.replace('#/facilities/docs'); } }
+  const p = (ctx.params[0] || '').toUpperCase();
+  const tab = p === 'DOCS' ? 'docs' : FTYPES[p] ? p : 'summary';
   const all = store.list('facility');
-  const { byType, grand } = totals(all);
-  const banks = [...new Set(all.map(f => f.bank || 'Bank'))].sort();
-  const due = renewalsDue(today).sort((a, b) => a.renewal_date.localeCompare(b.renewal_date));
-  const ndocs = [...all, ...store.list('loan')].reduce((s, r) => s + (r.documents || []).length, 0);
-
-  const tabs = `<div class="row-scroll" role="group" aria-label="Show"><button type="button" class="chip seg" data-act="tab" data-v="list" aria-pressed="${st.tab === 'list'}">Facilities <span class="n">${all.length}</span></button><button type="button" class="chip seg" data-act="tab" data-v="docs" aria-pressed="${st.tab === 'docs'}">${icon('clip')}All documents <span class="n">${ndocs}</span></button></div>`;
-
-  let body;
-  if (st.tab === 'docs') body = docsTab();
-  else if (!all.length) body = `<div style="margin-top:18px">${empty('No facilities yet', 'Add each bank limit: cash credit, LC, BG and so on, with its sanction letter and renewal date.', `<button type="button" class="btn sm primary" data-act="newFac">${icon('plus')}Add a facility</button>`)}</div>`;
-  else {
-    const tiles = Object.keys(FTYPES).filter(k => byType[k]).map(k => { const [name, fg, bg] = FTYPES[k]; return `<div class="ttile" style="--c:${fg};--b:${bg}"><small>${k === 'OTHER' ? 'Other' : 'Total ' + k}</small><b>${esc(fmtShort(byType[k].sum))}</b><span>${esc(name)} · ${byType[k].n}</span></div>`; }).join('');
-    const sub = all.some(f => f.is_sublimit) ? '<p class="hint" style="margin-top:8px">Sub-limits count in their type but not in the grand total.</p>' : '';
-    const dueBox = due.length ? `<div class="alert">${icon('bell')}<div><b>${due.length === 1 ? 'A renewal is coming up' : `${due.length} renewals coming up`}</b>${due.map(f => `<button type="button" class="alert-r" data-act="openFac" data-id="${f.id}"><span>${esc(facLabel(f))}</span>${rtag(renewalTag(f, today))}</button>`).join('')}</div></div>` : '';
-    const byBank = banks.map(b => {
-      const fs = all.filter(f => (f.bank || 'Bank') === b).sort((x, y) => Object.keys(FTYPES).indexOf(typeOf(x)) - Object.keys(FTYPES).indexOf(typeOf(y)));
-      const tot = fs.filter(f => !f.is_sublimit).reduce((s, f) => s + (+f.limit || 0), 0);
-      return `<section class="grp"><div class="grp-h">${esc(b)} <span class="n">${fs.length}</span><span class="grp-amt">${esc(fmtShort(tot))}</span></div><div class="list">${fs.map(f => facCard(f, today)).join('')}</div></section>`;
-    }).join('');
-    body = `<div class="sumrow"><div class="ttile big"><small>Total limits</small><b>${esc(fmtShort(grand))}</b><span>${esc(fmtINR(grand))} · ${plural(banks.length, 'bank')}</span></div>${tiles}</div>${sub}${dueBox}${byBank}`;
-  }
-
-  const sub = all.length ? `${fmtShort(grand)} sanctioned · ${plural(all.length, 'facility').replace('facilitys', 'facilities')}${due.length ? ` · ${due.length} renewal${due.length > 1 ? 's' : ''} due` : ''}` : 'Bank limits, sanction letters and renewals';
+  const { grand } = totals(all);
+  const banks = [...new Set(all.map(f => f.bank || 'Bank'))];
+  const due = renewalsDue(today);
+  const body = tab === 'docs' ? docsTab() : tab === 'summary' ? summaryBody(all, today) : typeBody(all, tab, today);
+  const subHtml = all.length
+    ? `${esc(fmtShort(grand))} SANCTIONED · ${plural(all.length, 'FACILITY').replace('FACILITYs', 'FACILITIES')} · ${plural(banks.length, 'BANK').replace('BANKs', 'BANKS')}${due.length ? ` · <span class="amb">${due.length} RENEWAL${due.length > 1 ? 'S' : ''} DUE</span>` : ''}`
+    : 'BANK LIMITS, TERM LOANS, SANCTION LETTERS AND RENEWALS';
+  const addType = FTYPES[tab] ? tab : '';
   return `
-  ${pageHead({ title: 'Facilities', sub, action: `<button type="button" class="hadd" data-act="newFac" aria-label="Add facility">${icon('plus')}<span class="hide-phone">Add facility</span></button>` })}
-  <div class="page narrow">
-    ${financeTabs('facilities')}
-    <div class="tools" style="margin-top:14px">${tabs}</div>
-    ${body}
+  ${pageHead({ title: 'Finance', subHtml, action: `<button type="button" class="hadd" data-act="newFac"${addType ? ` data-type="${addType}"` : ''} aria-label="Add ${addType ? esc(FTYPES[addType][0].toLowerCase()) : 'facility'}">${icon('plus')}<span class="hide-phone">Add ${addType ? esc(FTYPES[addType][0].toLowerCase()) : 'facility'}</span></button>` })}
+  <div class="page">
+    ${finTabs(tab)}
+    <div class="fin-body">${body}</div>
   </div>`;
 }
 
 export const actions = {
-  tab(el) { st.tab = el.dataset.v; return true; },
-  newFac() { openFacilityForm(null); },
+  newFac(el) { openFacilityForm(null, el.dataset.type ? { type: el.dataset.type } : {}); },
   openFac(el) { openFacility(el.dataset.id); },
   async openLoanRec(el) { (await import('./loans.js')).openLoan(el.dataset.id); },
   openDocAll(el) {
@@ -193,16 +258,20 @@ export function deleteWithFiles(id, msg) {
 }
 
 // ---------- add / edit ----------
-export function openFacilityForm(id) {
+// Banks for a picker: the ones already used first, then the usual list.
+export function bankOptions() {
+  const used = [...new Set([...store.list('facility').map(x => x.bank), ...store.list('loan').map(x => x.lender)].filter(Boolean))].sort();
+  return [...used.map(b => ({ value: b, label: b, group: 'Your banks' })), ...BANKS.filter(b => !used.includes(b)).map(b => ({ value: b, label: b, group: used.length ? 'Other banks' : '' }))];
+}
+
+export function openFacilityForm(id, defaults = {}) {
   const f = id ? store.get(id) : null;
   if (id && !f) return;
-  const today = todayYmd();
-  const v = f ? { ...f } : { bank: '', type: 'CC', type_other: '', limit: null, granted_date: '', renewal_date: '', remind_days: 30, is_sublimit: false, ref: '', notes: '' };
-  const banks = [...new Set([...store.list('facility').map(x => x.bank), ...store.list('loan').map(x => x.lender), ...BANKS].filter(Boolean))];
+  const v = f ? { ...f } : { bank: '', type: defaults.type || 'CC', type_other: '', limit: null, granted_date: '', renewal_date: '', remind_days: 30, is_sublimit: false, ref: '', notes: '' };
   const html = `
   <form class="tf" novalidate>
-    <div class="sh-top" style="margin-bottom:0"><h2>${f ? 'Edit facility' : 'Add a facility'}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
-    <label class="fl"><span>Bank</span><input class="inp" name="bank" id="ff-bank" list="ff-banks" value="${esc(v.bank)}" placeholder="e.g. Federal Bank" autocomplete="off"><datalist id="ff-banks">${banks.map(b => `<option value="${esc(b)}"></option>`).join('')}</datalist></label>
+    <div class="sh-top" style="margin-bottom:0"><h2>${f ? 'Edit facility' : `Add ${defaults.type && FTYPES[defaults.type] ? esc(FTYPES[defaults.type][0].toLowerCase()) : 'a facility'}`}</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+    <div class="fl"><span>Bank</span>${pickerHTML({ name: 'bank', value: v.bank, options: bankOptions(), placeholder: 'Choose the bank', label: 'Bank', allowNew: true })}</div>
     <div class="fl"><span id="ff-tl">Type</span><div class="chips-row" role="radiogroup" aria-labelledby="ff-tl">${Object.entries(FTYPES).map(([k, [name]]) => `<label class="rchip"><input type="radio" name="type" value="${k}" ${typeOf(v) === k ? 'checked' : ''}><span title="${esc(name)}">${k === 'OTHER' ? 'Other' : k}</span></label>`).join('')}</div>
       <small class="hint" data-s="tname" style="margin:0">${esc(FTYPES[typeOf(v)][0])}</small></div>
     <label class="fl" data-s="otherwrap" ${typeOf(v) === 'OTHER' ? '' : 'hidden'}><span>Type of facility</span><input class="inp" name="type_other" value="${esc(v.type_other || '')}" placeholder="e.g. Packing credit, Forward contract limit" autocomplete="off"></label>
@@ -212,7 +281,7 @@ export function openFacilityForm(id) {
       <label class="fl"><span>Granted on</span><input class="inp" type="date" name="granted_date" value="${v.granted_date || ''}"></label>
       <label class="fl"><span>Renewal date</span><input class="inp" type="date" name="renewal_date" value="${v.renewal_date || ''}"></label>
     </div>
-    <label class="fl"><span>Remind me</span><select class="inp" name="remind_days">${REMIND_DAYS.map(n => `<option value="${n}" ${(v.remind_days || 30) === n ? 'selected' : ''}>${n} days before renewal</option>`).join('')}</select></label>
+    <div class="fl"><span>Remind me</span>${pickerHTML({ name: 'remind_days', value: v.remind_days || 30, options: REMIND_DAYS.map(n => ({ value: n, label: `${n} days before renewal` })), label: 'Remind me' })}</div>
     <label class="fl"><span>Sanction reference</span><input class="inp" name="ref" value="${esc(v.ref || '')}" placeholder="Optional, e.g. letter number and date" autocomplete="off"></label>
     <label class="fl"><span>Notes</span><textarea class="inp" name="notes" rows="2" placeholder="Rate, margin, security, conditions…">${esc(v.notes || '')}</textarea></label>
     ${f ? '' : '<div class="note">' + icon('clip') + '<span>After saving, open the facility to attach the sanction letter.</span></div>'}
@@ -225,7 +294,7 @@ export function openFacilityForm(id) {
   </form>`;
   openSheet(html, {
     label: f ? 'Edit facility' : 'Add a facility',
-    focus: f ? null : '#ff-bank',
+    focus: f ? null : '.pk-btn',
     onMount(el) {
       const form = el.querySelector('form');
       const fe = form.elements;
@@ -251,7 +320,7 @@ export function openFacilityForm(id) {
           limit, granted_date: fe.granted_date.value || null, renewal_date: fe.renewal_date.value || null,
           remind_days: +fe.remind_days.value || 30, is_sublimit: fe.is_sublimit.checked, ref: fe.ref.value.trim(), notes: fe.notes.value.trim()
         };
-        if (!fields.bank) return showErr('Type the bank name.', fe.bank);
+        if (!fields.bank) return showErr('Choose the bank, or type its name in the search box.', form.querySelector('.pk-btn'));
         if (limit === null || isNaN(limit) || limit <= 0) return showErr('Type the sanctioned limit, e.g. 12 cr or 50 L.', fe.limit);
         if (fields.type === 'OTHER' && !fields.type_other) return showErr('Say what kind of facility it is.', fe.type_other);
         let r;

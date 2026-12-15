@@ -4,8 +4,8 @@ import { esc, icon, toast, openSheet, closeSheet } from './ui.js';
 import { todayYmd, addDays, startOfWeek, combine, toLocalInput, fromLocalInput, fmtTime, fmtDate, hmOf, ymd, diffDays, DOW_S, fmtWhen } from './dates.js';
 import { REPEAT, computeRemindAt, snooze, whenLabel } from './tasks.js';
 import { maybeAsk } from './reminders.js';
-
-const DEFAULT_CATS = ['Finance', 'Accounts', 'Banking', 'Audit', 'GST and tax', 'Personal'];
+import { pickerHTML, setPickerOptions } from './picker.js';
+import { catChipsHTML, mountCatChips } from './cats.js';
 
 export function openTaskSheet(id, defaults = {}) {
   const t = id ? store.get(id) : null;
@@ -15,7 +15,6 @@ export function openTaskSheet(id, defaults = {}) {
     title: defaults.title || '', notes: '', due_date: defaults.due_date === undefined ? today : defaults.due_date,
     due_time: '', remind: 'none', remind_at: null, priority: '', category: '', repeat: 'none'
   };
-  const cats = [...new Set([...DEFAULT_CATS, ...store.list('task').map(x => x.category).filter(Boolean)])];
   const nextMon = addDays(startOfWeek(today), 7);
   const dateChips = [['Today', today], ['Tomorrow', addDays(today, 1)], ['Next week', nextMon], ['No date', '']];
   const html = `
@@ -28,14 +27,12 @@ export function openTaskSheet(id, defaults = {}) {
     </div>
     <div class="grid2">
       <label class="fl"><span>Time</span><input class="inp" type="time" name="due_time" value="${v.due_time || ''}"></label>
-      <label class="fl"><span>Reminder</span><select class="inp" name="remind"></select></label>
+      <div class="fl"><span>Reminder</span>${pickerHTML({ name: 'remind', value: 'none', options: [{ value: 'none', label: 'No reminder' }], label: 'Reminder' })}</div>
     </div>
     <label class="fl" data-s="custom" ${v.remind === 'custom' ? '' : 'hidden'}><span>Remind me at</span><input class="inp" type="datetime-local" name="remind_custom" value="${v.remind_at ? toLocalInput(new Date(v.remind_at)) : ''}"></label>
     <div class="fl"><span id="tf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="tf-pl">${[['high', 'High'], ['', 'Normal']].map(([k, l]) => `<label><input type="radio" name="priority" value="${k}" ${(v.priority === 'high' ? 'high' : '') === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
-    <div class="grid2">
-      <label class="fl"><span>Category</span><input class="inp" name="category" list="tf-cats" value="${esc(v.category || '')}" placeholder="e.g. Banking" autocomplete="off"><datalist id="tf-cats">${cats.map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist></label>
-      <label class="fl"><span>Repeat</span><select class="inp" name="repeat">${Object.entries(REPEAT).map(([k, l]) => `<option value="${k}" ${(v.repeat || 'none') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    </div>
+    <div class="fl"><span id="tf-cl">Category</span>${catChipsHTML(v.category || '', 'tf-cl')}</div>
+    <div class="fl"><span>Repeat</span>${pickerHTML({ name: 'repeat', value: v.repeat || 'none', options: Object.entries(REPEAT).map(([k, l]) => ({ value: k, label: l })), label: 'Repeat' })}</div>
     <label class="fl"><span>Notes</span><textarea class="inp" name="notes" rows="3" placeholder="Details, amounts, who to call…">${esc(v.notes || '')}</textarea></label>
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">
@@ -67,12 +64,12 @@ export function openTaskSheet(id, defaults = {}) {
         }
         opts.push(['custom', 'Pick a date and time']);
         if (!opts.some(o => o[0] === remindVal)) remindVal = hasDate ? 'at' : 'custom';
-        f.remind.innerHTML = opts.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
-        f.remind.value = remindVal;
+        setPickerOptions(f.remind.closest('.pk'), opts.map(([k, l]) => ({ value: k, label: l })), remindVal);
         customWrap.hidden = remindVal !== 'custom';
         el.querySelectorAll('[data-s="date"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === f.due_date.value)));
       };
       fill();
+      mountCatChips(el);
 
       el.querySelectorAll('[data-s="date"]').forEach(b => b.addEventListener('click', () => { f.due_date.value = b.dataset.v; if (!b.dataset.v) f.due_time.value = ''; fill(); }));
       f.due_date.addEventListener('change', fill);

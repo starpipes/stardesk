@@ -7,6 +7,7 @@ import { computeRemindAt } from '../tasks.js';
 import { taskRow, pageHead } from '../components.js';
 import { openTaskSheet } from '../sheets.js';
 import { maybeAsk } from '../reminders.js';
+import { pickerHTML } from '../picker.js';
 import { excelToText } from '../xlsx.js';
 import { person } from '../people.js';
 import { pointDaysBetween, namesLabel } from '../pointsdata.js';
@@ -238,7 +239,7 @@ export function openEventSheet(id, defaults = {}) {
     </div>
     <label class="fl"><span>Where</span><input class="inp" name="place" value="${esc(v.place || '')}" placeholder="Optional" autocomplete="off"></label>
     <div class="fl"><span id="ef-cl">Colour</span><div class="swatches" role="radiogroup" aria-labelledby="ef-cl">${Object.entries(EVENT_COLORS).map(([k, [fg, bg]]) => `<label title="${k}"><input type="radio" name="color" value="${k}" ${(v.color || 'green') === k ? 'checked' : ''}><span style="background:${bg};border-color:${fg}"><i style="background:${fg}"></i></span><b class="vh">${k}</b></label>`).join('')}</div></div>
-    <label class="fl"><span>Reminder</span><select class="inp" name="remind">${EV_REMIND.map(([k, l]) => `<option value="${k}" ${(v.remind || 'none') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <div class="fl"><span>Reminder</span>${pickerHTML({ name: 'remind', value: v.remind || 'none', options: EV_REMIND.map(([k, l]) => ({ value: k, label: l })), label: 'Reminder' })}</div>
     <label class="fl"><span>Notes</span><textarea class="inp" name="notes" rows="2" placeholder="Agenda, people, papers to take…">${esc(v.notes || '')}</textarea></label>
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">
