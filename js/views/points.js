@@ -6,7 +6,7 @@ import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
 import { todayYmd, addDays, dm, dmy, parseYmd, DOW_S, MON_S, plural, fmtDate } from '../dates.js';
 import { pageHead, empty } from '../components.js';
 import { openTaskSheet } from '../sheets.js';
-import { GROUPS, GROUP_ORDER, avatar, listPeople, person, openPersonSheet, firstName } from '../people.js';
+import { GROUPS, GROUP_ORDER, avatar, listPeople, person, openPersonSheet, firstName, searchPeople, nameRank } from '../people.js';
 import { peopleOf, doneWith, isOpenFor, openPoints as allOpen, pointsFor, openFor, byWaiting, tick, nextDateFor, namesLabel } from '../pointsdata.js';
 import { datePickerHTML, setPickerValue } from '../picker.js';
 import { me } from '../cats.js';
@@ -158,15 +158,13 @@ export function render(ctx) {
 
   // the people list, grouped
   const q = st.q.trim().toLowerCase();
-  const fits = p => !q || `${p.name} ${p.role || ''}`.toLowerCase().includes(q);
+  const fits = p => !q || nameRank(p, q) >= 0;
   const sections = [['management', 'Management'], ['auditors', 'Auditors'], ['team', 'Team and others']];
   const groupOf = p => (p.group === 'other' ? 'team' : p.group);
   const left = `<div class="pts-left">
       <label class="search">${icon('search')}<span class="vh">Find a person</span><input id="pt-q" type="search" value="${esc(st.q)}" placeholder="Find a person" autocomplete="off"></label>
-      ${sections.map(([g, label]) => {
-        const ps = people.filter(p => groupOf(p) === g && fits(p));
-        return ps.length ? `<h2 class="sec">${label}</h2>${ps.map(p => personCard(p, sel && sel.id === p.id, today)).join('')}` : '';
-      }).join('')}
+      ${(q ? searchPeople(people, st.q) : sections.map(([g, label]) => [label, people.filter(p => groupOf(p) === g)])).map(([label, ps]) =>
+        ps.length ? `<h2 class="sec">${esc(label)}</h2>${ps.map(p => personCard(p, sel && sel.id === p.id, today)).join('')}` : '').join('')}
       ${people.length && !people.some(fits) ? '<p class="hint">No one by that name.</p>' : ''}
       <button type="button" class="pcard dashed" data-act="addPerson">${icon('plus')}Add person</button>
     </div>`;

@@ -8,6 +8,10 @@ import { pickerHTML } from '../picker.js';
 import { fmtINR, fmtShort, parseAmount, amountInput } from '../money.js';
 import { syncLinked, removeLinked, undoable } from '../links.js';
 import { docsHTML, mountDocs, purge, open as openDoc, fmtSize } from '../files.js';
+import { compAttention } from '../compliance.js';
+import { docsDue } from '../documents.js';
+import * as CompView from './compliance.js';
+import * as DocsView from './documents.js';
 
 export const FTYPES = {
   CC: ['Cash credit', 'var(--blu)', 'var(--blu-s)'],
@@ -78,9 +82,10 @@ function facCard(f, today) {
   </button>`;
 }
 
-function docsTab() {
+// Files attached to facilities and loans, by bank (shown under Documents). '' when there are none.
+function attachedHTML() {
   const recs = [...store.list('facility'), ...store.list('loan')].filter(r => (r.documents || []).length);
-  if (!recs.length) return `<div style="margin-top:18px">${empty('No documents yet', 'Open a facility or loan and attach its sanction letter. Everything attached shows here in one place.')}</div>`;
+  if (!recs.length) return '';
   const bankOf = r => (r.kind === 'facility' ? r.bank : r.lender) || 'Other';
   const groups = new Map();
   for (const r of recs.sort((a, b) => bankOf(a).localeCompare(bankOf(b)))) { if (!groups.has(bankOf(r))) groups.set(bankOf(r), []); groups.get(bankOf(r)).push(r); }
@@ -89,22 +94,28 @@ function docsTab() {
   </div></section>`).join('');
 }
 
-// Finance tabs, shared with Term loans: Summary, one per type in use, Term loans, Documents.
+// Finance tabs, shared with Term loans: Summary, one per type in use, Term loans, Compliance, Documents.
 const MAIN_TYPES = ['CC', 'LC', 'BG'];
 export function finTabs(active) {
+  const today = todayYmd();
   const all = store.list('facility');
   const types = Object.keys(FTYPES).filter(k => MAIN_TYPES.includes(k) || all.some(f => typeOf(f) === k));
   const n = k => all.filter(f => typeOf(f) === k).length;
   const loans = store.list('loan').filter(l => !l.closed).length;
-  const ndocs = [...all, ...store.list('loan')].reduce((s, r) => s + (r.documents || []).length, 0);
-  const a = (href, key, label, count, color) => `<a href="${href}" ${active === key ? 'aria-current="page"' : ''}>${color ? `<i class="fdot" style="background:${color}"></i>` : ''}${esc(label)}${count !== null ? ` <span class="n">${count}</span>` : ''}</a>`;
+  const comp = compAttention(today);
+  const docs = store.list('document').length;
+  const docsWarn = docsDue(today).length;
+  const a = (href, key, label, count, color, warn) => `<a href="${href}"${warn ? ' class="warn"' : ''} ${active === key ? 'aria-current="page"' : ''}>${color ? `<i class="fdot" style="background:${color}"></i>` : ''}${esc(label)}${count !== null ? ` <span class="n">${count}</span>` : ''}</a>`;
   return `<nav class="segs fin-tabs" aria-label="Finance sections">
     ${a('#/facilities', 'summary', 'Summary', null)}
     ${types.map(k => a(`#/facilities/${k.toLowerCase()}`, k, FTYPES[k][0], n(k), FTYPES[k][1])).join('')}
     ${a('#/loans', 'loans', 'Term loans', loans, 'var(--grn)')}
-    ${a('#/facilities/docs', 'docs', 'Documents', ndocs)}
+    ${a('#/facilities/compliance', 'compliance', 'Compliance', comp || null, null, comp > 0)}
+    ${a('#/facilities/docs', 'docs', 'Documents', docs, null, docsWarn > 0)}
   </nav>`;
 }
+// Facility renewals, documents ending and compliance due dates that need attention now.
+export const financeAttention = (today = todayYmd()) => renewalsDue(today).length + docsDue(today).length + compAttention(today);
 
 // latest outstanding entered on or before the date (same rule as Term loans)
 const loanOut = (l, d) => { const b = (l.balances || []).filter(x => x.as_on && x.as_on <= d).sort((x, y) => x.as_on.localeCompare(y.as_on)).pop(); return b ? +b.outstanding || 0 : null; };
@@ -174,12 +185,14 @@ export function render(ctx) {
   const jump = sessionStorage.getItem('stardesk.factab');
   if (jump) { sessionStorage.removeItem('stardesk.factab'); if (jump === 'docs') { location.replace('#/facilities/docs'); } }
   const p = (ctx.params[0] || '').toUpperCase();
-  const tab = p === 'DOCS' ? 'docs' : FTYPES[p] ? p : 'summary';
+  const tab = p === 'DOCS' ? 'docs' : p === 'COMPLIANCE' ? 'compliance' : FTYPES[p] ? p : 'summary';
+  if (tab === 'compliance') return CompView.render(ctx, finTabs('compliance'));
+  if (tab === 'docs') return DocsView.render(ctx, finTabs('docs'), attachedHTML());
   const all = store.list('facility');
   const { grand } = totals(all);
   const banks = [...new Set(all.map(f => f.bank || 'Bank'))];
   const due = renewalsDue(today);
-  const body = tab === 'docs' ? docsTab() : tab === 'summary' ? summaryBody(all, today) : typeBody(all, tab, today);
+  const body = tab === 'summary' ? summaryBody(all, today) : typeBody(all, tab, today);
   const subHtml = all.length
     ? `${esc(fmtShort(grand))} SANCTIONED · ${plural(all.length, 'FACILITY').replace('FACILITYs', 'FACILITIES')} · ${plural(banks.length, 'BANK').replace('BANKs', 'BANKS')}${due.length ? ` · <span class="amb">${due.length} RENEWAL${due.length > 1 ? 'S' : ''} DUE</span>` : ''}`
     : 'BANK LIMITS, TERM LOANS, SANCTION LETTERS AND RENEWALS';
@@ -192,7 +205,11 @@ export function render(ctx) {
   </div>`;
 }
 
+export function onInput(e, ctx) { DocsView.onInput(e, ctx); }
+
 export const actions = {
+  ...CompView.actions,
+  ...DocsView.actions,
   newFac(el) { openFacilityForm(null, el.dataset.type ? { type: el.dataset.type } : {}); },
   openFac(el) { openFacility(el.dataset.id); },
   async openLoanRec(el) { (await import('./loans.js')).openLoan(el.dataset.id); },

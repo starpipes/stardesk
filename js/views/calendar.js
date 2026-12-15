@@ -15,6 +15,10 @@ import { openWorkSheet, isLate } from './team.js';
 import { renewalsBetween, openFacility } from './facilities.js';
 import { emisBetween, openLoan } from './loans.js';
 import { openVisitSheet, visitTitle } from './claims.js';
+import { duesBetween, statusOf, CKINDS, ckindOf } from '../compliance.js';
+import { expiriesBetween } from '../documents.js';
+import { openDocument } from './documents.js';
+import { showMonth } from './compliance.js';
 
 export const SRC = {
   holiday: ['Holidays', 'var(--red)', 'var(--red-s)'],
@@ -23,6 +27,7 @@ export const SRC = {
   work: ['Team work', 'var(--blu)', 'var(--blu-s)'],
   points: ['Points', 'var(--pur)', 'var(--pur-s)'],
   renewal: ['Renewals', 'var(--amb)', 'var(--amb-s)'],
+  compliance: ['Compliance', 'var(--slate)', 'var(--slate-s)'],
   emi: ['EMIs', 'var(--rose)', 'var(--rose-s)'],
   visit: ['Visits', 'var(--teal)', 'var(--teal-s)']
 };
@@ -42,7 +47,8 @@ export function itemsBetween(a, b, today = todayYmd()) {
   const out = [];
   const inR = d => d && d >= a && d <= b;
   for (const h of store.list('holiday')) if (inR(h.date)) out.push({ src: 'holiday', date: h.date, id: h.id, title: h.name, sub: h.note || 'Holiday' });
-  for (const e of store.list('event')) if (inR(e.date) && e.auto !== 'points') {
+  // hidden reminder events (points, compliance, documents) show as their own items instead
+  for (const e of store.list('event')) if (inR(e.date) && !e.auto) {
     const c = EVENT_COLORS[e.color] || EVENT_COLORS.green;
     out.push({ src: 'event', date: e.date, id: e.id, time: e.time, title: e.title, sub: [e.end_time ? `until ${fmtTime(e.end_time)}` : '', e.place || '', (e.notes || '').split('\n')[0]].filter(Boolean).join(' · ') || 'Event', fg: c[0], bg: c[1] });
   }
@@ -53,10 +59,15 @@ export function itemsBetween(a, b, today = todayYmd()) {
     out.push({ src: 'work', date: w.due_date, id: w.id, title: w.title, sub: `Due from ${p ? p.name : 'team'}${isLate(w, today) ? ' · overdue' : ''}` });
   }
   for (const r of renewalsBetween(a, b)) out.push({ src: 'renewal', date: r.date, id: r.rec.id, title: r.title, sub: r.sub });
+  for (const x of expiriesBetween(a, b)) out.push({ src: 'renewal', date: x.date, id: x.rec.id, doc: true, title: x.title, sub: x.sub });
+  for (const c of duesBetween(a, b)) {
+    const [s, words] = statusOf(c, today);
+    out.push({ src: 'compliance', date: c.date, id: c.rule.id, done: !!c.done, title: c.rule.name, sub: [CKINDS[ckindOf(c.rule)][0], c.rule.what ? `${c.rule.what} ${c.label}`.trim() : c.label, s === 'soon' ? '' : words.toLowerCase()].filter(Boolean).join(' · ') });
+  }
   for (const e of emisBetween(a, b)) out.push({ src: 'emi', date: e.date, id: e.rec.id, title: e.title, sub: e.sub });
   for (const v of store.list('visit')) if (inR(v.date)) out.push({ src: 'visit', date: v.date, id: v.id, title: visitTitle(v), sub: v.purpose || 'Branch visit' });
   for (const d of pointDaysBetween(a, b)) out.push({ src: 'points', date: d.date, id: d.people[0] || '', time: d.remind ? '09:00' : null, title: `Points with ${namesLabel(d.people)}`, sub: `Discuss ${d.count === 1 ? '1 point' : d.count + ' points'}${d.date < today ? ' · overdue' : ''}` });
-  const rank = { holiday: 0, event: 1, renewal: 2, emi: 3, work: 4, points: 5, visit: 6, task: 7 };
+  const rank = { holiday: 0, event: 1, renewal: 2, compliance: 3, emi: 4, work: 5, points: 6, visit: 7, task: 8 };
   return out.sort((x, y) => x.date.localeCompare(y.date) || rank[x.src] - rank[y.src] || (x.time ? 1 : 0) - (y.time ? 1 : 0) || (x.time || '').localeCompare(y.time || ''));
 }
 
@@ -66,7 +77,7 @@ function cell(d, items, ctx) {
   const dd = parseYmd(d);
   const out = d.slice(0, 7) !== st.month;
   const hol = items.filter(i => i.src === 'holiday');
-  const rest = items.filter(i => i.src !== 'holiday' && !st.hide.has(i.src) && !(i.src === 'task' && i.done));
+  const rest = items.filter(i => i.src !== 'holiday' && !st.hide.has(i.src) && !i.done);
   const showHol = hol.length && !st.hide.has('holiday');
   const cls = ['cd', out ? 'out' : '', d === ctx.today ? 'today' : '', dd.getDay() === 0 ? 'sun' : '', showHol ? 'hol' : ''].filter(Boolean).join(' ');
   const label = `${longDate(d)}${showHol ? ', ' + hol.map(h => h.title).join(', ') : ''}${rest.length ? `, ${plural(rest.length, 'item')}` : ''}`;
@@ -84,8 +95,8 @@ function cell(d, items, ctx) {
 function agendaRow(it, today) {
   if (it.src === 'task') return taskRow(it.task, { mode: 'time', today });
   const [fg, bg] = colorOf(it);
-  const kind = { holiday: 'Holiday', event: 'Event', work: 'Work due', points: 'Points', renewal: 'Renewal', emi: 'EMI', visit: 'Visit' }[it.src];
-  return `<button type="button" class="ag" data-act="openItem" data-src="${it.src}" data-id="${it.id}" style="--c:${fg};--b:${bg}">
+  const kind = { holiday: 'Holiday', event: 'Event', work: 'Work due', points: 'Points', renewal: it.doc ? 'Ends' : 'Renewal', compliance: it.done ? 'Done' : 'Due', emi: 'EMI', visit: 'Visit' }[it.src];
+  return `<button type="button" class="ag${it.done ? ' ag-done' : ''}" data-act="openItem" data-src="${it.src}" data-id="${it.id}" data-d="${it.date}"${it.doc ? ' data-doc="1"' : ''} style="--c:${fg};--b:${bg}">
     <span class="ag-k">${it.time ? esc(fmtTime(it.time)) : esc(kind)}</span>
     <span class="ag-tx"><b>${esc(it.title)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${icon('right')}</button>`;
 }
@@ -108,7 +119,7 @@ export function render(ctx) {
   for (let i = 0; i < weeks * 7; i++) { const d = addDays(start, i); cells.push(cell(d, byDay.get(d) || [], ctx)); }
 
   const monthItems = items.filter(i => i.date.slice(0, 7) === st.month);
-  const cnt = k => monthItems.filter(i => i.src === k && !(k === 'task' && i.done)).length;
+  const cnt = k => monthItems.filter(i => i.src === k && !i.done).length;
   const legend = Object.entries(SRC).map(([k, [l, fg]]) => `<button type="button" class="chip lg" data-act="src" data-v="${k}" aria-pressed="${!st.hide.has(k)}"><i style="background:${fg}"></i>${l}${cnt(k) ? ` <span class="n">${cnt(k)}</span>` : ''}</button>`).join('');
 
   // the selected day
@@ -125,14 +136,8 @@ export function render(ctx) {
         : `<p class="hint" style="margin-top:12px">${selD.getDay() === 0 && !dayHol.length ? 'Sunday. ' : ''}Nothing on this day.</p>`}
     </section>`;
 
-  const upcoming = holidaysBetween(today, addDays(today, 400)).slice(0, 6);
-  const holCard = `<section class="side-card" aria-labelledby="hl-h">
-      <div class="sh"><h2 id="hl-h">Coming holidays</h2><button type="button" class="btn ghost sm" data-act="holidays">Manage</button></div>
-      ${upcoming.length ? `<div class="hl">${upcoming.map(h => { const k = diffDays(today, h.date); const d = parseYmd(h.date); return `<button type="button" class="hl-r" data-act="goDay" data-d="${h.date}"><span class="hl-d"><b>${d.getDate()}</b><small>${MON_S[d.getMonth()]}</small></span><span class="hl-t"><b>${esc(h.name)}</b><small>${DOW_S[d.getDay()]}${k === 0 ? ' · today' : k === 1 ? ' · tomorrow' : ` · in ${k} days`}</small></span></button>`; }).join('')}</div>`
-        : `<p class="hint" style="margin-top:10px">No holidays added yet. Add them one by one or import the company list.</p><div class="acts-l"><button type="button" class="btn sm" data-act="importHol">${icon('upload')}Import list</button><button type="button" class="btn sm" data-act="addHol">${icon('plus')}Add holiday</button></div>`}
-    </section>`;
-
-  const nextHol = upcoming[0];
+  // holidays are managed from the Holidays button and Settings; the page only names the next one
+  const nextHol = holidaysBetween(today, addDays(today, 400))[0];
   const sub = nextHol ? `Next holiday: ${nextHol.name} · ${fmtDate(nextHol.date)}` : 'Holidays, events, due dates and visits in one place';
   const isThisMonth = st.month === today.slice(0, 7);
   return `
@@ -158,10 +163,7 @@ export function render(ctx) {
         </section>
         ${ctx.wide ? '' : agenda}
       </div>
-      <div class="stack">
-        ${ctx.wide ? agenda : ''}
-        ${holCard}
-      </div>
+      ${ctx.wide ? `<div class="stack">${agenda}</div>` : ''}
     </div>
   </div>`;
 }
@@ -213,7 +215,8 @@ export const actions = {
       holiday: () => openHolidaySheet(id),
       event: () => openEventSheet(id),
       work: () => openWorkSheet(id),
-      renewal: () => openFacility(id),
+      renewal: () => (el.dataset.doc ? openDocument(id) : openFacility(id)),
+      compliance: () => { showMonth(el.dataset.d.slice(0, 7)); location.hash = '#/facilities/compliance'; },
       emi: () => openLoan(id),
       visit: () => openVisitSheet(id),
       points: () => { location.hash = id ? `#/points/${id}` : '#/points'; }

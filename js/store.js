@@ -12,6 +12,17 @@ export function uuid() {
   const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
+// The same id from the same key on every device, so the phone and the laptop share one record.
+// prefix: 8 hex characters.
+function h32(s, seed) {
+  let h = seed >>> 0;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+export function stableId(prefix, key) {
+  const x = h32(key, 2166136261) + h32(key, 0x9747b28c) + h32(key, 0x5bd1e995);
+  return `${prefix}-${x.slice(0, 4)}-4${x.slice(4, 7)}-8${x.slice(7, 10)}-${x.slice(10, 22)}`;
+}
 const stamp = () => new Date().toISOString();
 
 export function load() {
@@ -31,6 +42,8 @@ export function subscribe(f) { subs.add(f); return () => subs.delete(f); }
 
 export const list = kind => Object.values(db.records).filter(r => r.kind === kind && !r.deleted);
 export function get(id) { const r = db.records[id]; return r && !r.deleted ? r : null; }
+// true even for a deleted record: used so a removed starter record is not added back
+export const has = id => !!db.records[id];
 export const snapshot = id => (db.records[id] ? JSON.parse(JSON.stringify(db.records[id])) : null);
 
 export function create(kind, fields, opts = {}) {

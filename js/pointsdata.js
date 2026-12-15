@@ -38,7 +38,7 @@ export function tick(id, pid, on, day = todayYmd()) {
   return () => store.restore(snap);
 }
 
-// "Antio", "Antio & Bobby", "Antio, Bobby +2"
+// "Asha", "Asha & Ravi", "Asha, Ravi +2"
 export function namesLabel(ids) {
   const n = ids.map(id => person(id)).filter(Boolean).map(p => firstName(p.name));
   if (!n.length) return 'someone';

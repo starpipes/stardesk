@@ -4,7 +4,9 @@ import { CONFIG } from '../config.js';
 import { esc, icon, toast } from '../ui.js';
 import { todayYmd, addDays, startOfWeek, parseYmd, DOW_S, DOW_L, MON_S, relDay, fmtTime, fmtDate, greeting, diffDays, hmOf, parseQuick, plural } from '../dates.js';
 import { byTime, isOverdue, computeRemindAt, whenLabel, PRIO, sourceOf } from '../tasks.js';
-import { taskRow, pointsRow, empty } from '../components.js';
+import { taskRow, pointsRow, compRow, empty } from '../components.js';
+import { duesBetween, lateDues } from '../compliance.js';
+import { expiriesBetween } from '../documents.js';
 import { moveToToday } from '../actions.js';
 import { openTaskSheet } from '../sheets.js';
 import { maybeAsk } from '../reminders.js';
@@ -42,10 +44,16 @@ export function render(ctx) {
   const pLate = pdays.filter(d => d.date < today);
   const pToday = pByDate.get(today);
   const hols = new Map(store.list('holiday').map(h => [h.date, h.name]));
+  // compliance due dates: late ones, and the open ones by day
+  const cLate = lateDues(today);
+  const ws0 = startOfWeek(sel);
+  const cWeek = duesBetween(ws0 < today ? ws0 : today, addDays(ws0, 6) > addDays(today, 14) ? addDays(ws0, 6) : addDays(today, 14));
+  const cOpenOn = d => cWeek.filter(x => x.date === d && !x.done);
+  const cToday = cOpenOn(today);
 
   // ---- greeting ----
-  const todoCount = openToday.length + (pToday ? 1 : 0);
-  const lateCount = overdue.length + pLate.length;
+  const todoCount = openToday.length + (pToday ? 1 : 0) + cToday.length;
+  const lateCount = overdue.length + pLate.length + cLate.length;
   let sub = `${shortDay(today)} ${MON_S[parseYmd(today).getMonth()].toUpperCase()}`;
   if (hols.has(today)) sub += ` · ${esc(hols.get(today).toUpperCase())}`;
   sub += ` · ${todoCount ? `${todoCount} TO DO` : (todays.length ? 'ALL DONE' : 'NOTHING PLANNED')}`;
@@ -70,7 +78,7 @@ export function render(ctx) {
       <div class="nacts"><button type="button" class="nbtn solid" data-act="toggle" data-id="${next.id}">DONE</button><button type="button" class="nbtn" data-act="snooze" data-id="${next.id}">LATER</button></div>
       <button type="button" class="nchk" data-act="toggle" data-id="${next.id}" aria-label="Mark done: ${esc(next.title)}">${icon('check')}</button>
     </section>`;
-  } else if (sel === today && !openToday.length && !lateCount) {
+  } else if (sel === today && !openToday.length && !lateCount && !cToday.length) {
     nextCard = `<section class="next calm" aria-label="Next up"><div class="tx"><div class="k">NEXT UP</div><span class="t">${todays.length ? 'All done for today' : 'Nothing planned'}</span><div class="m">Type in the box above to add something</div></div></section>`;
   }
 
@@ -80,18 +88,20 @@ export function render(ctx) {
   const week = days.map(d => {
     const ts = all.filter(t => t.due_date === d && !t.done).sort(timedFirst);
     const pd = pByDate.get(d);
+    const cs = cOpenOn(d);
     const dots = [];
     if (ts.some(t => t.priority === 'high')) dots.push('h');
     if (ts.some(t => sourceOf(t) === 'team')) dots.push('b');
     if (pd) dots.push('p');
+    if (cs.length) dots.push('c');
     if (ts.some(t => t.priority !== 'high' && sourceOf(t) !== 'team')) dots.push('t');
     const dd = parseYmd(d);
     const we = dd.getDay() === 0 || dd.getDay() === 6;
     const hol = hols.get(d);
-    const first = hol || (ts[0] ? ts[0].title : (pd ? `Points · ${namesLabel(pd.people)}` : ''));
-    const more = (ts.length + (pd ? 1 : 0)) - (hol ? 0 : 1);
+    const first = hol || (ts[0] ? ts[0].title : (pd ? `Points · ${namesLabel(pd.people)}` : (cs[0] ? cs[0].rule.name : '')));
+    const n = ts.length + (pd ? 1 : 0) + cs.length;
+    const more = n - (hol ? 0 : 1);
     const label = first ? `${first}${more > 0 ? ` +${more}` : ''}` : '';
-    const n = ts.length + (pd ? 1 : 0);
     return `<button type="button" class="day${d === today ? ' today' : ''}${we ? ' we' : ''}${hol ? ' hol' : ''}" data-act="day" data-d="${d}" aria-pressed="${d === sel}" aria-label="${fmtDate(d)}${d === today ? ', today' : ''}${hol ? `, ${esc(hol)}` : ''}: ${n ? plural(n, 'thing') + ' to do' : 'nothing open'}"><span class="dw">${DOW_S[dd.getDay()]}</span><span class="dn">${dd.getDate()}</span><span class="dots">${dots.map(c => `<i class="${c}"></i>`).join('')}</span><span class="dl">${esc(label)}</span></button>`;
   }).join('');
 
@@ -100,6 +110,8 @@ export function render(ctx) {
   const pd = pByDate.get(sel);
   const items = dayTasks.map(t => ({ hm: t.due_time || '99:99', html: taskRow(t, { mode: 'plan', today }) }));
   if (pd) items.push({ hm: pd.remind ? '09:00' : '99:99', html: pointsRow(pd, { names: namesLabel(pd.people), href: pointsHref(pd) }) });
+  const cDay = duesBetween(sel, sel);
+  for (const c of cDay) items.push({ hm: '99:99', html: compRow(c) });
   items.sort((a, b) => a.hm.localeCompare(b.hm));
   const rows = [];
   let nowPlaced = sel !== today || !items.some(i => i.hm !== '99:99');
@@ -109,7 +121,7 @@ export function render(ctx) {
   }
   const n = diffDays(today, sel);
   const planTitle = n === 0 ? 'To do today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : (n > 1 && n < 7 ? DOW_L[parseYmd(sel).getDay()] : fmtDate(sel));
-  const dTotal = dayTasks.length, dDone = dayTasks.filter(t => t.done).length;
+  const dTotal = dayTasks.length + cDay.length, dDone = dayTasks.filter(t => t.done).length + cDay.filter(c => c.done).length;
   const planBody = rows.length ? `<div class="box">${rows.join('')}</div>` : `<div style="margin-top:10px">${sel === today
     ? empty('Nothing planned for today', 'Type in the box above, e.g. “Call SBI tomorrow 3pm”.')
     : empty('Nothing planned', 'Add something for this day.', `<button type="button" class="btn sm" data-act="newForDay">${icon('plus')}Add a task</button>`)}</div>`;
@@ -117,7 +129,7 @@ export function render(ctx) {
   const overdueBlock = (sel === today && lateCount) ? `
     <section aria-labelledby="od-h">
       <div class="sh red"><h2 id="od-h">Overdue · ${lateCount}</h2>${overdue.length ? '<button type="button" class="btn ghost sm" data-act="moveAll">Move all to today</button>' : ''}</div>
-      <div class="box">${overdue.map(t => taskRow(t, { mode: 'date', today })).join('')}${pLate.map(d => pointsRow(d, { names: namesLabel(d.people), href: pointsHref(d), mode: 'date', late: true })).join('')}</div>
+      <div class="box">${cLate.map(c => compRow(c, { mode: 'date', late: true })).join('')}${overdue.map(t => taskRow(t, { mode: 'date', today })).join('')}${pLate.map(d => pointsRow(d, { names: namesLabel(d.people), href: pointsHref(d), mode: 'date', late: true })).join('')}</div>
     </section>` : '';
 
   // ---- side: numbers and coming up ----
@@ -138,6 +150,8 @@ export function render(ctx) {
   const cu = [];
   for (const t of all) if (!t.done && t.due_date && t.due_date > today && t.due_date <= until) cu.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
   for (const d of pdays) if (d.date > today && d.date <= until) cu.push({ d: d.date, hm: '09:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">Points with ${esc(namesLabel(d.people))} · ${d.count}</span>${d.high ? '<span class="hi">HIGH</span>' : ''}</a>` });
+  for (const c of cWeek) if (!c.done && c.date > today && c.date <= until) cu.push({ d: c.date, hm: '10:00', html: `<button type="button" class="cu" data-act="openComp" data-due="${c.date}"><i class="c"></i><span class="t">${esc(c.rule.name)} due</span></button>` });
+  for (const x of expiriesBetween(addDays(today, 1), until)) cu.push({ d: x.date, hm: '10:01', html: `<button type="button" class="cu" data-act="openDocRec" data-id="${x.rec.id}"><i class="a"></i><span class="t">${esc(x.title)}</span></button>` });
   cu.sort((a, b) => a.d.localeCompare(b.d) || a.hm.localeCompare(b.hm));
   let cuHtml = '', lastD = '', shown = 0;
   for (const c of cu) {

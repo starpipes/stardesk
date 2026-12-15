@@ -1,6 +1,6 @@
 // Star Desk service worker: lets the app open offline, and shows reminders.
 // Change VERSION whenever any app file changes, so devices pick up the update.
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 const CACHE = `stardesk-${VERSION}`;
 const RUNTIME = 'stardesk-runtime';
 const SHELL = [
@@ -8,14 +8,18 @@ const SHELL = [
   'js/main.js', 'js/config.js', 'js/store.js', 'js/sync.js', 'js/dates.js', 'js/ui.js', 'js/tasks.js',
   'js/components.js', 'js/swipe.js', 'js/actions.js', 'js/sheets.js', 'js/reminders.js',
   'js/money.js', 'js/links.js', 'js/people.js', 'js/files.js', 'js/xlsx.js', 'js/theme.js', 'js/pointsdata.js', 'js/picker.js', 'js/cats.js', 'js/signin.js',
+  'js/compliance.js', 'js/documents.js',
   'js/views/today.js', 'js/views/tasks.js', 'js/views/more.js',
   'js/views/team.js', 'js/views/calendar.js', 'js/views/points.js', 'js/views/facilities.js', 'js/views/loans.js', 'js/views/claims.js',
+  'js/views/compliance.js', 'js/views/documents.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/badge-96.png', 'icons/apple-touch-icon.png', 'icons/star.svg', 'icons/logo.png', 'icons/favicon-32.png'
 ];
 const DEV = ['localhost', '127.0.0.1'].includes(self.location.hostname);
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));
+  // fetch every file fresh from the server, never from the browser's own cache,
+  // so an update always installs the new files
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', e => {

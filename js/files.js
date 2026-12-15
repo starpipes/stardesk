@@ -99,13 +99,13 @@ export async function purge(rec) {
 const ext = n => (String(n).match(/\.([a-z0-9]{1,5})$/i) || [, ''])[1].toUpperCase();
 
 // The documents block inside a detail sheet. Buttons use data-s="doc-open|doc-del|doc-add".
-export function docsHTML(rec, { title = 'Documents' } = {}) {
+export function docsHTML(rec, { title = 'Documents', hint = 'No documents yet. Attach the sanction letter, renewal letter or any other paper.' } = {}) {
   const docs = rec.documents || [];
   const why = whyNot();
   return `<div class="docs">
     <div class="docs-h"><b>${esc(title)}</b><span>${docs.length ? docs.length : ''}</span></div>
     ${docs.length ? `<div class="doc-list">${docs.map(d => `<div class="doc"><button type="button" class="doc-open" data-s="doc-open" data-path="${esc(d.path)}"><span class="doc-ic">${esc(ext(d.name) || 'FILE')}</span><span class="doc-tx"><b>${esc(d.name)}</b><small>${esc([fmtSize(d.size), d.added_at ? 'added ' + fmtDate(ymd(new Date(d.added_at))) : ''].filter(Boolean).join(' · '))}</small></span></button><button type="button" class="ibtn" data-s="doc-del" data-path="${esc(d.path)}" aria-label="Remove ${esc(d.name)}" title="Remove">${icon('trash')}</button></div>`).join('')}</div>`
-      : '<p class="hint" style="margin:6px 0 0">No documents yet. Attach the sanction letter, renewal letter or any other paper.</p>'}
+      : `<p class="hint" style="margin:6px 0 0">${esc(hint)}</p>`}
     ${why ? `<div class="note">${icon('info')}<span>${esc(why)}</span></div>`
       : `<label class="btn sm doc-add">${icon('clip')}Attach document<input type="file" class="vh" data-s="doc-add" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>`}
   </div>`;

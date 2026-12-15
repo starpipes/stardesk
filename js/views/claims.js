@@ -151,7 +151,6 @@ export function render(ctx) {
       <div class="stack">
         ${statusCard}
         ${history}
-        <a class="btn ghost sm" href="#/more/claims" style="align-self:flex-start">${icon('settings')}Places, rates and form details</a>
       </div>
     </div>
   </div>`;

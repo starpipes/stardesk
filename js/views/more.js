@@ -6,9 +6,11 @@ import * as sync from '../sync.js';
 import * as reminders from '../reminders.js';
 import { CONFIG } from '../config.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
-import { todayYmd, ago, parseYmd, plural, DOW_S, MON_S } from '../dates.js';
+import { todayYmd, ago, parseYmd, plural, addDays, dm, DOW_S, MON_S } from '../dates.js';
+import { lateDues, todayDues, duesBetween } from '../compliance.js';
+import { docsDue } from '../documents.js';
 import { pageHead, syncInfo, empty } from '../components.js';
-import { GROUPS, avatar, listPeople, openPersonSheet } from '../people.js';
+import { GROUPS, avatar, listPeople, openPersonSheet, nameRank } from '../people.js';
 import { fmtShort } from '../money.js';
 import { renewalsDue } from './facilities.js';
 import { getCfg, saveCfg, openPlaceSheet, placeList } from './claims.js';
@@ -115,7 +117,9 @@ function peopleSec(ctx) {
   for (const g of Object.keys(GROUPS)) counts[g] = all.filter(p => p.group === g).length;
   if (st.pgroup !== 'all' && !counts[st.pgroup]) st.pgroup = 'all';
   const q = st.pq.trim().toLowerCase();
-  const shown = all.filter(p => (st.pgroup === 'all' || p.group === st.pgroup) && (!q || `${p.name} ${p.role || ''} ${p.email || ''}`.toLowerCase().includes(q)));
+  // names that start with what was typed come first
+  const shown = all.filter(p => (st.pgroup === 'all' || p.group === st.pgroup) && (!q || nameRank(p, q) >= 0))
+    .map((p, i) => [p, q ? nameRank(p, q) : 0, i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(x => x[0]);
   const segs = [['all', 'All'], ['team', 'Team'], ['management', 'Management'], ['auditors', 'Auditors'], ['other', 'Others']].filter(([k]) => k === 'all' || counts[k]);
   const tools = `<div class="bar" style="margin-top:14px">
       <div class="segs" role="group" aria-label="Show">${segs.map(([k, l]) => `<button type="button" data-act="pgroup" data-v="${k}" aria-pressed="${st.pgroup === k}">${l} <span class="n">${counts[k]}</span></button>`).join('')}</div>
@@ -146,7 +150,7 @@ function catsSec() {
       <input class="inp" id="cat-new" name="name" placeholder="New category, e.g. Insurance" autocomplete="off" data-keep>
       <button type="submit" class="btn primary">${icon('plus')}Add</button>
     </form>
-    <div class="clist">${cats.map(x => { const u = usage(x.name); const used = [u.tasks ? plural(u.tasks, 'open task') : '', u.work ? `${u.work} open team work` : ''].filter(Boolean).join(' · ') || 'Not used yet'; return `<div class="crow"><i class="cd" style="background:${colorPair(x.color)[1]}"></i><span class="cr-t"><b>${esc(x.name)}</b><small>${esc(used)}</small></span><button type="button" class="ibtn sm" data-act="editCat" data-v="${esc(x.name)}" aria-label="Edit ${esc(x.name)}" title="Edit">${icon('pencil')}</button></div>`; }).join('')}</div>`;
+    <div class="clist">${cats.map(x => { const u = usage(x.name); const used = [u.tasks ? plural(u.tasks, 'open task') : '', u.work ? `${u.work} open team work` : ''].filter(Boolean).join(' · ') || 'Not used yet'; return `<div class="crow"><i class="cat-dot" style="background:${colorPair(x.color)[1]}"></i><span class="cr-t"><b>${esc(x.name)}</b><small>${esc(used)}</small></span><button type="button" class="ibtn sm" data-act="editCat" data-v="${esc(x.name)}" aria-label="Edit ${esc(x.name)}" title="Edit">${icon('pencil')}</button></div>`; }).join('')}</div>`;
 }
 
 function claimsSec() {
@@ -214,6 +218,20 @@ function section(k, ctx) {
   }
 }
 
+function compSub(today) {
+  const late = lateDues(today).length, now = todayDues(today).length;
+  if (late) return `${late} late${now ? ` · ${now} due today` : ''}`;
+  if (now) return `${now} due today`;
+  const next = duesBetween(addDays(today, 1), addDays(today, 60)).find(d => !d.done);
+  return next ? `Next: ${next.rule.name}, ${dm(next.date)}` : 'GST, TDS, PF and ESI';
+}
+function docSub(today) {
+  const all = store.list('document');
+  if (!all.length) return 'Policies, licences, expiry';
+  const due = docsDue(today).length;
+  return due ? `${due} ending soon` : `${all.length} kept`;
+}
+
 function facSummary(today) {
   const fs = store.list('facility');
   if (!fs.length) return 'Limits & renewals';
@@ -250,6 +268,8 @@ export function render(ctx) {
       <a class="mod" href="#/facilities"><span class="tile t-rose">${icon('bank')}</span>Finance<small>${esc(facSummary(ctx.today))}</small></a>
       <a class="mod" href="#/loans"><span class="tile t-amber">${icon('trend')}</span>Term loans<small>${esc(store.list('loan').filter(l => !l.closed).length ? store.list('loan').filter(l => !l.closed).length + ' active' : 'Outstanding & EMIs')}</small></a>
       <a class="mod" href="#/claims"><span class="tile t-teal">${icon('receipt')}</span>Visits &amp; claims<small>TE-01 claims</small></a>
+      <a class="mod" href="#/facilities/compliance"><span class="tile t-blue">${icon('flag')}</span>Compliance<small>${esc(compSub(ctx.today))}</small></a>
+      <a class="mod" href="#/facilities/docs"><span class="tile t-violet">${icon('file')}</span>Documents<small>${esc(docSub(ctx.today))}</small></a>
     </div>
     <h2 class="sec" style="margin:24px 2px 10px">Settings</h2>
     <div class="slist">${SECTIONS.map(([k, l, ic, tone]) => `<a class="srow" href="#/more/${k}"><span class="tile ${tone}">${icon(k === 'look' && Theme.current() === 'dark' ? 'moon' : ic)}</span><span class="sn-t"><b>${esc(l)}</b><small>${esc(secSub(k, ctx))}</small></span>${icon('right')}</a>`).join('')}</div>

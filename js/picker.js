@@ -22,7 +22,7 @@ function listHTML(options, value) {
   for (const o of options) {
     if (o.group !== undefined && o.group !== g) { g = o.group; if (g) html += `<div class="pk-g" role="presentation">${esc(g)}</div>`; }
     const sel = !o.add && key(o.value) === key(value);
-    html += `<button type="button" class="pk-o${o.add ? ' add' : ''}" role="option" aria-selected="${sel}" data-v="${esc(key(o.value))}" data-l="${esc(o.short || o.label)}" data-t="${esc(`${o.label} ${o.sub || ''} ${o.t || ''}`.toLowerCase())}">${o.add ? `${icon('plus')}<span class="pk-ot"><b>${esc(o.label)}</b></span>` : optBody(o)}${icon('check', 'pk-ck')}</button>`;
+    html += `<button type="button" class="pk-o${o.add ? ' add' : ''}" role="option" aria-selected="${sel}" data-v="${esc(key(o.value))}" data-l="${esc(o.short || o.label)}" data-n="${esc(String(o.label || '').toLowerCase())}" data-r="${esc(`${o.sub || ''} ${o.t || ''} ${o.avatar ? o.group || '' : ''}`.toLowerCase())}"${o.avatar ? ' data-person="1"' : ''} data-t="${esc(`${o.label} ${o.sub || ''} ${o.t || ''}`.toLowerCase())}">${o.add ? `${icon('plus')}<span class="pk-ot"><b>${esc(o.label)}</b></span>` : optBody(o)}${icon('check', 'pk-ck')}</button>`;
   }
   return html;
 }
@@ -134,12 +134,12 @@ function openPk(pk) {
     const r = pk.getBoundingClientRect();
     const need = Math.min(360, pop.scrollHeight) + 16;
     const below = window.innerHeight - r.bottom;
-    const above = r.top - 72;
+    const above = r.top - (window.matchMedia('(min-width: 900px)').matches ? 100 : 72);
     if (below < need && above >= need) pk.classList.add('up');
     else if (below < need) reveal = true;
   }
   const q = pop.querySelector('.pk-q input');
-  if (q) { q.value = ''; filter(pk, ''); }
+  if (q) { q.value = ''; pk.dataset.inside = ''; filter(pk, ''); }
   const target = (q && window.matchMedia('(pointer: fine)').matches ? q : null) || pop.querySelector('[aria-selected="true"], [aria-pressed="true"]') || pop.querySelector('.pk-o, .pk-day');
   if (target) target.focus({ preventScroll: true });
   if (reveal) requestAnimationFrame(() => pop.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
@@ -155,19 +155,67 @@ function choose(pk, v) {
   closePk(pk, true);
   setPickerValue(pk, v, true);
 }
+// How well an option matches what was typed: 0 the name starts with it, 1 a later word of the
+// name does, 2 a word of the role or group does, 3 it is somewhere inside; -1 no match.
+const words = s => String(s || '').split(/[^a-z0-9]+/).filter(Boolean);
+function rankOf(o, q) {
+  const name = o.dataset.n || (o.dataset.l || '').toLowerCase();
+  if (name.startsWith(q)) return 0;
+  if (words(name).some(w => w.startsWith(q))) return 1;
+  if (words(o.dataset.r).some(w => w.startsWith(q))) return 2;
+  if (name.includes(q) || (o.dataset.t || '').includes(q)) return 3;
+  return -1;
+}
+const rankHead = text => { const h = document.createElement('div'); h.className = 'pk-g pk-rh'; h.setAttribute('role', 'presentation'); h.textContent = text; return h; };
+
 function filter(pk, raw) {
   const q = raw.trim().toLowerCase();
+  const list = pk.querySelector('.pk-list');
+  // put the list back in its first order (with its group headings) before ranking again
+  list.querySelectorAll('.pk-rh').forEach(h => h.remove());
+  const kids = [...list.children];
+  if (kids.some(c => c.dataset.i === undefined)) kids.forEach((c, i) => { c.dataset.i = i; });
+  kids.sort((a, b) => a.dataset.i - b.dataset.i).forEach(c => list.appendChild(c));
   let exact = false;
-  pk.querySelectorAll('.pk-list .pk-o:not(.pk-new)').forEach(o => {
-    const hit = !q || o.dataset.t.includes(q) || o.classList.contains('add');
-    o.hidden = !hit;
-    if (q && (o.dataset.v.toLowerCase() === q || (o.dataset.l || '').toLowerCase() === q)) exact = true;
-  });
-  pk.querySelectorAll('.pk-g').forEach(g => {
-    let n = g.nextElementSibling, vis = false;
-    while (n && !n.classList.contains('pk-g')) { if (n.classList.contains('pk-o') && !n.hidden && !n.classList.contains('add')) vis = true; n = n.nextElementSibling; }
-    g.hidden = !vis;
-  });
+  const opts = [...list.querySelectorAll('.pk-o:not(.pk-new)')];
+  if (!q) {
+    opts.forEach(o => { o.hidden = false; });
+    list.querySelectorAll('.pk-g').forEach(g => { g.hidden = false; });
+  } else {
+    const ranked = [[], [], [], []];
+    for (const o of opts) {
+      if (o.classList.contains('add')) { o.hidden = false; continue; }
+      const r = rankOf(o, q);
+      o.hidden = r < 0;
+      if (r >= 0) ranked[r].push(o);
+      if (o.dataset.v.toLowerCase() === q || (o.dataset.l || '').toLowerCase() === q) exact = true;
+    }
+    list.querySelectorAll('.pk-g').forEach(g => { g.hidden = true; });
+    const people = opts.some(o => o.dataset.person);
+    const typed = raw.trim();
+    // people: names first, then role or group; a match in the middle of a name waits
+    // behind a button until three letters are typed
+    const showInside = !people || q.length >= 3 || pk.dataset.inside === q;
+    const sections = people
+      ? [[`Name starts with “${typed}”`, [...ranked[0], ...ranked[1]]], ['Role or group', ranked[2]], ['Inside the name', showInside ? ranked[3] : []]]
+      : [[`Starts with “${typed}”`, [...ranked[0], ...ranked[1]]], ['Also matches', [...ranked[2], ...ranked[3]]]];
+    const tail = [...list.querySelectorAll('.pk-o.add'), ...list.querySelectorAll('.pk-new')];
+    for (const [title, os] of sections) {
+      if (!os.length) continue;
+      list.appendChild(rankHead(title));
+      os.forEach(o => list.appendChild(o));
+    }
+    if (!showInside && ranked[3].length) {
+      ranked[3].forEach(o => { o.hidden = true; list.appendChild(o); });
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'pk-more pk-rh';
+      more.dataset.q = q;
+      more.textContent = `Show ${ranked[3].length} more with “${typed}” inside a name`;
+      list.appendChild(more);
+    }
+    tail.forEach(o => list.appendChild(o));
+  }
   const nw = pk.querySelector('.pk-new');
   if (nw) {
     const val = raw.trim();
@@ -176,12 +224,23 @@ function filter(pk, raw) {
     nw.querySelector('b').textContent = `Use “${val}”`;
   }
 }
-const items = pk => [...pk.querySelectorAll('.pk-pop .pk-o:not([hidden]), .pk-pop .pk-day')];
+const items = pk => [...pk.querySelectorAll('.pk-pop .pk-o:not([hidden]), .pk-pop .pk-more, .pk-pop .pk-day')];
 
 document.addEventListener('click', e => {
   const t = e.target;
   const btn = t.closest('.pk-btn');
   if (btn) { const pk = btn.closest('.pk'); if (pk.classList.contains('open')) closePk(pk); else openPk(pk); return; }
+  const more = t.closest('.pk-more');
+  if (more) {
+    const pk = more.closest('.pk');
+    const inp = pk.querySelector('.pk-q input');
+    const before = new Set(pk.querySelectorAll('.pk-list .pk-o:not([hidden])'));
+    pk.dataset.inside = more.dataset.q;
+    filter(pk, inp ? inp.value : more.dataset.q);
+    const first = [...pk.querySelectorAll('.pk-list .pk-o:not([hidden])')].find(o => !before.has(o));
+    if (first) first.focus({ preventScroll: false });
+    return;
+  }
   const o = t.closest('.pk-o');
   if (o) { choose(o.closest('.pk'), o.dataset.v); return; }
   const day = t.closest('.pk-day');

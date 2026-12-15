@@ -12,6 +12,8 @@ import { isOverdue } from './tasks.js';
 import { syncInfo } from './components.js';
 import * as Theme from './theme.js';
 import { syncPointDays } from './pointsdata.js';
+import { seedCompliance, syncComplianceReminders } from './compliance.js';
+import { syncDocReminders } from './documents.js';
 import * as Gate from './signin.js';
 import { me } from './cats.js';
 import * as Today from './views/today.js';
@@ -23,6 +25,8 @@ import * as Points from './views/points.js';
 import * as Facilities from './views/facilities.js';
 import * as Loans from './views/loans.js';
 import * as Claims from './views/claims.js';
+import { toggleDue, showMonth } from './views/compliance.js';
+import { openDocument } from './views/documents.js';
 
 const ROUTES = {
   today: { view: Today, label: 'Today', icon: 'home' },
@@ -56,7 +60,7 @@ function badges() {
     overdue: ts.filter(t => isOverdue(t, today)).length,
     workLate: store.list('work').filter(w => Team.isLate(w, today)).length,
     points: Points.openPoints().length,
-    renewals: Facilities.renewalsDue(today).length
+    finance: Facilities.financeAttention(today)
   };
 }
 
@@ -65,19 +69,19 @@ function topHTML() {
   const s = syncInfo(sync.getState());
   const dark = Theme.current() === 'dark';
   const modeLabel = dark ? 'Switch to light mode' : 'Switch to dark mode';
-  const late = { tasks: b.overdue, team: b.workLate, facilities: b.renewals };
+  const late = { tasks: b.overdue, team: b.workLate, facilities: b.finance };
   const nav = TOP.map(([k, label, also]) => {
     const on = also ? also.includes(route) : route === k;
     const n = late[k];
     return `<a href="#/${k}" ${on ? 'aria-current="page"' : ''}>${esc(label.toUpperCase())}${n ? `<span class="nb" title="${n} need attention">${n}</span>` : ''}</a>`;
   }).join('');
   return `<div class="top-in">
-    <a class="brand" href="#/today" aria-label="Star Desk, today">${STAR}<b>STAR DESK</b></a>
+    <a class="brand" href="#/today" aria-label="Star Desk, today"><span class="brand-tile">${STAR}</span>${STAR}<b>STAR DESK</b></a>
     <nav class="tnav" aria-label="Main menu">${nav}</nav>
     <div class="top-acts">
       <button type="button" class="tbtn" data-act="theme" aria-label="${modeLabel}" title="${modeLabel}">${icon('sun', 'ic-sun')}${icon('moon', 'ic-moon')}</button>
-      <a class="tbtn" href="#/more" aria-label="${esc(s.label)}" title="${esc(s.label)}">${icon(s.icon)}</a>
-      <a class="me-av" href="#/more" aria-label="Settings" title="Settings" ${route === 'more' ? 'aria-current="page"' : ''}>${esc(me().name.charAt(0).toUpperCase())}</a>
+      <a class="tbtn sync-btn" href="#/more" aria-label="${esc(s.label)}" title="${esc(s.label)}">${icon(s.icon)}</a>
+      <a class="me-av" href="#/more" aria-label="Settings · ${esc(s.label)}" title="Settings · ${esc(s.label)}" ${route === 'more' ? 'aria-current="page"' : ''}>${esc(me().name.charAt(0).toUpperCase())}<i class="av-dot ${s.tone}" aria-hidden="true"></i></a>
     </div>
   </div>`;
 }
@@ -87,7 +91,7 @@ function bnavHTML() {
   const active = ['calendar', 'facilities', 'loans', 'claims'].includes(route) ? 'more' : route;
   return BOTTOM.map(k => {
     const R = ROUTES[k];
-    const n = { tasks: b.overdue, team: b.workLate, more: b.renewals }[k];
+    const n = { tasks: b.overdue, team: b.workLate, more: b.finance }[k];
     const badge = n ? `<span class="badge">${n}</span>` : '';
     return `<a href="#/${k}" ${active === k ? 'aria-current="page"' : ''}><span class="pi">${icon(R.icon)}${badge}</span>${esc((R.short || R.label).toUpperCase())}</a>`;
   }).join('');
@@ -130,6 +134,16 @@ function openRecord(id) {
     location.hash = r.person_id ? `#/points/${r.person_id}` : '#/points';
     return;
   }
+  // a compliance or document reminder opens its Finance screen
+  if (r.kind === 'event' && (r.auto === 'compliance' || r.auto === 'doc')) {
+    const docs = r.auto === 'doc';
+    if (!docs && r.due) showMonth(r.due.slice(0, 7));
+    history.replaceState(null, '', docs ? '#/facilities/docs' : '#/facilities/compliance');
+    route = 'facilities'; params = [docs ? 'docs' : 'compliance'];
+    render(true);
+    if (docs && r.doc_id) openDocument(r.doc_id);
+    return;
+  }
   if (r.kind === 'event') {
     Calendar.showDay(r.date);
     history.replaceState(null, '', '#/calendar');
@@ -150,11 +164,14 @@ function onRoute() {
     if (reminders.handleAction(parts[1], parts[2]) === 'open') openRecord(parts[2]);
     return;
   }
-  if (parts[0] === 'tasks' && parts[1] === 'new') {
-    history.replaceState(null, '', '#/tasks');
-    route = 'tasks'; params = [];
+  // app icon shortcuts: #/tasks/new, #/points/new, #/claims/new open the add form on that screen
+  const NEW = { tasks: () => openTaskSheet(null), points: () => Points.actions.newPoint(), claims: () => Claims.actions.newVisit() };
+  if (parts[1] === 'new' && NEW[parts[0]]) {
+    if (isSheetOpen()) closeSheet({ fromHistory: true });
+    history.replaceState(null, '', `#/${parts[0]}`);
+    route = parts[0]; params = [];
     render(true);
-    openTaskSheet(null);
+    if (!Gate.needed()) NEW[parts[0]]();
     return;
   }
   const next = ROUTES[parts[0]] ? parts[0] : 'today';
@@ -174,7 +191,10 @@ const GLOBAL = {
   snooze: el => openSnoozeSheet(el.dataset.id),
   newTask: () => openTaskSheet(null, { due_date: route === 'today' ? Today.selectedDay() : todayYmd() }),
   theme: () => { Theme.toggle(); return true; },
-  goto: el => { location.hash = el.dataset.href; }
+  goto: el => { location.hash = el.dataset.href; },
+  compDone: el => toggleDue(el),
+  openComp: el => { showMonth(el.dataset.due.slice(0, 7)); location.hash = '#/facilities/compliance'; },
+  openDocRec: el => openDocument(el.dataset.id)
 };
 
 document.addEventListener('click', e => {
@@ -260,11 +280,20 @@ if ('serviceWorker' in navigator) {
 Theme.apply();
 store.load();
 seedIfNeeded();
+seedCompliance();
 store.subscribe(() => render());
-// keep the 9:00 AM reminders for dated points in step after any change made on this device
+// Hidden reminder events: 9:00 AM for dated points, 10:00 AM for compliance due dates and
+// documents that end. Kept in step after any change made on this device, once the cloud copy
+// has been read, and again when the date changes.
+const keepReminders = () => {
+  for (const f of [syncPointDays, syncComplianceReminders, syncDocReminders]) { try { f(); } catch (e) { console.warn(e); } }
+};
 let pdTimer = null;
-store.subscribe(src => { if (src !== 'local') return; clearTimeout(pdTimer); pdTimer = setTimeout(() => { try { syncPointDays(); } catch (e) { console.warn(e); } }, 400); });
-sync.onChange(() => render());
+store.subscribe(src => { if (src !== 'local') return; clearTimeout(pdTimer); pdTimer = setTimeout(keepReminders, 400); });
+let remDay = null;
+const dailyReminders = () => { const d = todayYmd(); if (remDay === d) return; remDay = d; keepReminders(); };
+sync.onChange(() => { if (sync.getState().status === 'synced') dailyReminders(); render(); });
+setTimeout(() => { if (sync.getState().status !== 'syncing') dailyReminders(); }, 15000);
 WIDE.addEventListener('change', () => render());
 window.addEventListener('hashchange', onRoute);
 window.addEventListener('pagehide', () => store.flush());
@@ -274,6 +303,7 @@ setInterval(() => {
   const m = new Date().getMinutes();
   if (m === lastMinute) return;
   lastMinute = m;
+  if (remDay && remDay !== todayYmd()) dailyReminders();
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (!isSheetOpen() && !/INPUT|TEXTAREA|SELECT/.test(tag)) render();
 }, 10000);

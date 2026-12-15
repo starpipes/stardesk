@@ -2,6 +2,7 @@
 import { esc, icon } from './ui.js';
 import { fmtTime, ago, parseYmd, DOW_S } from './dates.js';
 import { REPEAT, isOverdue, reminderLabel, sourceOf } from './tasks.js';
+import { CKINDS, ckindOf } from './compliance.js';
 
 // The time (or date) on the right of a row, in big type.
 function rightCol(t, mode, late) {
@@ -44,6 +45,17 @@ export function pointsRow(d, { names, href, mode = 'time', late = false } = {}) 
   const dd = parseYmd(d.date);
   const right = mode === 'date' ? `<span class="tw date${late ? ' late' : ''}">${DOW_S[dd.getDay()].toUpperCase()} ${dd.getDate()}</span>` : (d.remind ? '<span class="tw">9:00<small>AM</small></span>' : '<span class="tw any">ANY<br>TIME</span>');
   return `<div class="trow prow-link"><div class="sw-card"><button type="button" class="chk" data-act="goto" data-href="${href}" aria-label="Open the points for ${esc(names)}"><span>${icon('chat')}</span></button><button type="button" class="tb" data-act="goto" data-href="${href}"><span class="tt">Discuss with ${esc(names)}</span><span class="tm"><span class="tagi pts">Points · </span>${d.count === 1 ? '1 point' : d.count + ' points'} to discuss · opens the list</span></button><span class="tag pts">Points</span>${d.high ? '<span class="tag high">High</span>' : ''}${right}</div></div>`;
+}
+
+// A compliance due date in a list of tasks: the circle marks it done, the text opens Compliance.
+export function compRow(d, { mode = 'time', late = false } = {}) {
+  const done = !!d.done;
+  const kl = CKINDS[ckindOf(d.rule)][0];
+  const name = esc(d.rule.name);
+  const what = d.rule.what ? `${d.rule.what}${d.label ? ' ' + d.label : ''}` : (d.label ? d.label.charAt(0).toUpperCase() + d.label.slice(1) : 'Compliance due date');
+  const dd = parseYmd(d.date);
+  const right = mode === 'date' ? `<span class="tw date${late ? ' late' : ''}">${DOW_S[dd.getDay()].toUpperCase()} ${dd.getDate()}</span>` : '<span class="tw any">DUE</span>';
+  return `<div class="trow cprow-link${done ? ' is-done' : ''}"><div class="sw-card"><button type="button" class="chk${late && !done ? ' late' : ''}" data-act="compDone" data-rule="${d.rule.id}" data-due="${d.date}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${name}"><span>${icon('check')}</span></button><button type="button" class="tb" data-act="openComp" data-due="${d.date}"><span class="tt">${name}</span><span class="tm"><span class="tagi comp">${esc(kl)} · </span>${esc(what)}</span></button><span class="tag comp">${esc(kl)}</span>${right}</div></div>`;
 }
 
 export function syncInfo(s) {

@@ -31,6 +31,25 @@ export const listPeople = group => store.list('person').filter(p => !group || p.
 export const person = id => (id ? store.get(id) : null);
 export const personName = id => (person(id) || {}).name || 'Someone';
 
+// Searching people: names that start with what was typed come first, then a later word of
+// the name, then the role or group, then a match anywhere. -1: no match.
+const words = s => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+export function nameRank(p, q) {
+  const name = String(p.name || '').toLowerCase();
+  if (name.startsWith(q) || plainName(p.name).toLowerCase().startsWith(q)) return 0;
+  if (words(name).some(w => w.startsWith(q))) return 1;
+  if (words(`${p.role || ''} ${GROUPS[p.group] || ''}`).some(w => w.startsWith(q))) return 2;
+  if (`${name} ${p.role || ''} ${p.email || ''}`.toLowerCase().includes(q)) return 3;
+  return -1;
+}
+// The matches in titled sections: [[title, people], ...], empty sections left out.
+export function searchPeople(list, raw) {
+  const q = String(raw || '').trim().toLowerCase();
+  const r = [[], [], [], []];
+  for (const p of list) { const k = nameRank(p, q); if (k >= 0) r[k].push(p); }
+  return [[`Name starts with “${String(raw).trim()}”`, [...r[0], ...r[1]]], ['Role or group', r[2]], ['Inside the name', r[3]]].filter(s => s[1].length);
+}
+
 // Choices for a person picker, grouped, the given group first. sub(p) can add a line under each name.
 export function personPickOptions(firstGroup = 'team', sub = null) {
   const all = listPeople();
