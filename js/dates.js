@@ -61,7 +61,7 @@ export const toLocalInput = d => `${ymd(d)}T${hmOf(d)}`;
 export function fromLocalInput(v) {
   if (!v) return null;
   const [a, b] = v.split('T');
-  return a ? combine(a, (b || '09:00').slice(0, 5)) : null;
+  return a ? combine(a, (b || '09:30').slice(0, 5)) : null;
 }
 export function ago(iso) {
   const s = (Date.now() - Date.parse(iso)) / 1000;

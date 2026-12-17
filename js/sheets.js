@@ -6,6 +6,7 @@ import { REPEAT, computeRemindAt, snooze, whenLabel } from './tasks.js';
 import { maybeAsk } from './reminders.js';
 import { pickerHTML, setPickerOptions } from './picker.js';
 import { catChipsHTML, mountCatChips } from './cats.js';
+import { showMonth as showClaimMonth } from './views/claims.js';
 
 export function openTaskSheet(id, defaults = {}) {
   const t = id ? store.get(id) : null;
@@ -37,6 +38,7 @@ export function openTaskSheet(id, defaults = {}) {
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">
       ${t ? `<button type="button" class="btn danger" data-s="delete">${icon('trash')}Delete</button>` : ''}
+      ${t && t.link && t.link.kind === 'claim' ? `<button type="button" class="btn" data-s="claim">${icon('receipt')}Open claim</button>` : ''}
       <span class="sp"></span>
       <button type="button" class="btn" data-s="close">Cancel</button>
       <button type="submit" class="btn primary">${t ? 'Save' : 'Add task'}</button>
@@ -58,9 +60,9 @@ export function openTaskSheet(id, defaults = {}) {
         const hasDate = !!f.due_date.value, hasTime = !!f.due_time.value;
         const opts = [['none', 'No reminder']];
         if (hasDate) {
-          opts.push(['at', hasTime ? 'At the time' : 'On the day, 9:00 AM']);
+          opts.push(['at', hasTime ? 'At the time' : 'On the day, 9:30 AM']);
           if (hasTime) opts.push(['m15', '15 minutes before'], ['h1', '1 hour before']);
-          opts.push(['d1', hasTime ? 'The day before' : 'The day before, 9:00 AM']);
+          opts.push(['d1', hasTime ? 'The day before' : 'The day before, 9:30 AM']);
         }
         opts.push(['custom', 'Pick a date and time']);
         if (!opts.some(o => o[0] === remindVal)) remindVal = hasDate ? 'at' : 'custom';
@@ -82,7 +84,7 @@ export function openTaskSheet(id, defaults = {}) {
         remindVal = f.remind.value; remindTouched = true;
         customWrap.hidden = remindVal !== 'custom';
         if (remindVal === 'custom' && !f.remind_custom.value) {
-          const d = f.due_date.value ? combine(f.due_date.value, f.due_time.value || '09:00') : combine(addDays(today, 1), '09:00');
+          const d = f.due_date.value ? combine(f.due_date.value, f.due_time.value || '09:30') : combine(addDays(today, 1), '09:30');
           f.remind_custom.value = toLocalInput(d);
         }
       });
@@ -94,6 +96,13 @@ export function openTaskSheet(id, defaults = {}) {
         store.remove(t.id);
         closeSheet();
         toast('Task deleted', { actionLabel: 'Undo', action: () => store.restore(snap) });
+      });
+      const oc = el.querySelector('[data-s="claim"]');
+      if (oc) oc.addEventListener('click', () => {
+        showClaimMonth(t.link.month);
+        // close first; once the sheet's history step is undone, go to the claims screen
+        window.addEventListener('popstate', () => { location.hash = '#/claims'; }, { once: true });
+        closeSheet();
       });
 
       form.addEventListener('submit', e => {
@@ -137,10 +146,10 @@ function snoozeOptions() {
   const night = combine(today, '20:00');
   if (now.getTime() < eve.getTime() - 1800000) out.push({ label: 'This evening', at: eve });
   else if (now.getTime() < night.getTime() - 1800000) out.push({ label: 'Tonight', at: night });
-  out.push({ label: 'Tomorrow morning', at: combine(addDays(today, 1), '09:00') });
+  out.push({ label: 'Tomorrow morning', at: combine(addDays(today, 1), '09:30') });
   let nextWeek = addDays(startOfWeek(today), 7);
   if (nextWeek === addDays(today, 1)) nextWeek = addDays(nextWeek, 7);
-  out.push({ label: 'Next week', at: combine(nextWeek, '09:00') });
+  out.push({ label: 'Next week', at: combine(nextWeek, '09:30') });
   return out.map(o => {
     const n = diffDays(today, ymd(o.at));
     const day = n === 0 ? '' : (n < 7 ? `${DOW_S[o.at.getDay()]}, ` : `${fmtDate(ymd(o.at))}, `);
@@ -157,7 +166,7 @@ export function openSnoozeSheet(id) {
   <div class="opts">
     ${opts.map((o, i) => `<button type="button" class="opt" data-s="opt" data-i="${i}"><span>${o.label}</span><small>${o.when}</small></button>`).join('')}
     <button type="button" class="opt dashed" data-s="pick">${icon('calendar')}<span>Pick date and time</span></button>
-    <div class="pick" data-s="pickrow" hidden><input class="inp" type="datetime-local" aria-label="Remind me at" value="${toLocalInput(combine(addDays(todayYmd(), 1), '09:00'))}"><button type="button" class="btn primary" data-s="set">Set</button></div>
+    <div class="pick" data-s="pickrow" hidden><input class="inp" type="datetime-local" aria-label="Remind me at" value="${toLocalInput(combine(addDays(todayYmd(), 1), '09:30'))}"><button type="button" class="btn primary" data-s="set">Set</button></div>
   </div>
   <button type="button" class="btn ghost full" data-s="close" style="margin-top:8px">Cancel</button>`;
   const apply = when => {

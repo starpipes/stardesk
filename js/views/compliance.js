@@ -120,7 +120,7 @@ export function render(ctx, tabs) {
       <div class="cp-mainc">
         ${monthNav}
         ${groups}${nothing}${doneBtn}
-        <p class="hint cp-foot">Filed or paid? Press Mark done. Nothing else to fill in. Due dates also show on Today and on the Calendar.</p>
+        <p class="hint cp-foot">Filed or paid? Press Mark done. Nothing else to fill in. Due dates also show on Home and on the Calendar.</p>
       </div>
       <aside class="cp-aside">${ruleList}${nextCard}</aside>
     </div>

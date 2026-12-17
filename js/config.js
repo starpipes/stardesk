@@ -1,4 +1,4 @@
-// Star Desk settings.
+﻿// Star Desk settings.
 // The two Supabase values are filled in during setup. They are designed to be public:
 // your data is protected by your sign-in and the database's row-level security rules.
 export const CONFIG = {
@@ -7,5 +7,5 @@ export const CONFIG = {
   // (Alerts while the app is closed need no setting here: the app asks Supabase for the public key.)
   userName: 'Nilin',
   userTitle: 'Head of Finance',
-  version: '1.5.0'
+  version: '1.6.0'
 };

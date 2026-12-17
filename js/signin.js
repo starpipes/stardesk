@@ -1,10 +1,10 @@
 // The sign-in page. Each phone or laptop signs in once and then stays signed in.
 import * as sync from './sync.js';
-import { esc, icon, toast } from './ui.js';
+import { esc, icon, toast, MARK } from './ui.js';
 import { me } from './cats.js';
 
 const OUTLINE = '<polygon points="50,4 61,37 96,37 68,58 79,92 50,71 21,92 32,58 4,37 39,37" fill="none" stroke="currentColor" stroke-linejoin="round"/>';
-const MODULES = ['To do', 'Team work', 'Points', 'Calendar', 'Finance', 'Visits & claims'];
+const MODULES = ['To do', 'Team work', 'PFD', 'Calendar', 'Finance', 'Visits & claims'];
 const root = () => document.getElementById('gate');
 let mode = null; // 'signin' | 'sent' | 'newpass'
 let busy = false;
@@ -68,7 +68,7 @@ function pageHTML() {
     </section>
     <section class="g-side">
       <svg class="g-ghost" viewBox="0 0 100 100" aria-hidden="true">${OUTLINE}</svg>
-      <div class="g-top"><svg viewBox="0 0 100 100" aria-hidden="true">${OUTLINE}</svg><span>STAR DESK</span></div>
+      <div class="g-top">${MARK}<span>STAR DESK</span></div>
       <div class="g-body">${formHTML()}</div>
     </section>
   </div>`;

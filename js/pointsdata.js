@@ -25,17 +25,37 @@ export const byWaiting = (a, b) => (a.priority === 'high' ? 0 : 1) - (b.priority
   || (a.discuss_on || '9999').localeCompare(b.discuss_on || '9999')
   || (a.raised_on || '').localeCompare(b.raised_on || '') || (a.created_at || '').localeCompare(b.created_at || '');
 
-// Tick (or untick) a point for one person. Returns an undo function.
+// Tick (or untick) a point for one person. Ticking means discussed and Closed; a follow-up can be
+// set afterwards. Returns an undo function.
 export function tick(id, pid, on, day = todayYmd()) {
   const x = store.get(id);
   if (!x) return () => {};
   const snap = store.snapshot(id);
+  const taskSnaps = followTasks(x).map(t => store.snapshot(t.id));
   const dw = { ...doneWith(x) };
   if (on) dw[pid] = day; else delete dw[pid];
+  const outcomes = applyOutcome(x, pid, on ? 'closed' : 'open');
   const ppl = peopleOf(x);
   const all = ppl.length > 0 && ppl.every(p => dw[p]);
-  store.update(id, { discussed_with: dw, people: ppl, person_id: ppl[0] || x.person_id || null, status: all ? 'discussed' : 'open', discussed_on: all ? Object.values(dw).sort().pop() : null });
-  return () => store.restore(snap);
+  store.update(id, { discussed_with: dw, outcomes, people: ppl, person_id: ppl[0] || x.person_id || null, status: all ? 'discussed' : 'open', discussed_on: all ? Object.values(dw).sort().pop() : null });
+  return () => { taskSnaps.forEach(s => store.restore(s)); store.restore(snap); };
+}
+
+// Follow up with one person: marks them discussed (if not already) and adds or moves the to-do.
+export function setFollowUp(id, pid, date, time = PFD_TIME) {
+  const x = store.get(id);
+  if (!x) return () => {};
+  const snap = store.snapshot(id);
+  const before = followTasks(x).map(t => store.snapshot(t.id));
+  const dw = { ...doneWith(x) };
+  if (!dw[pid]) dw[pid] = todayYmd();
+  const outcomes = applyOutcome(x, pid, 'follow', date, time);
+  const ppl = peopleOf(x);
+  const all = ppl.length > 0 && ppl.every(p => dw[p]);
+  store.update(id, { discussed_with: dw, outcomes, status: all ? 'discussed' : 'open', discussed_on: all ? Object.values(dw).sort().pop() : null });
+  const made = outcomes[pid].task_id;
+  const existed = before.some(s => s.id === made);
+  return () => { if (!existed) store.remove(made); before.forEach(s => store.restore(s)); store.restore(snap); };
 }
 
 // "Asha", "Asha & Ravi", "Asha, Ravi +2"
@@ -70,29 +90,72 @@ export function nextDateFor(pid, today = todayYmd()) {
   return openFor(pid).map(x => x.discuss_on).filter(d => d && d >= today).sort()[0] || null;
 }
 
-// ---------- 9:00 AM reminders ----------
-// Each date with points marked "remind me" gets one hidden calendar event at 9:00 AM.
+// ---------- 10:00 AM reminders ----------
+// Each date with points marked "remind me" gets one hidden calendar event at 10:00 AM.
 // Its id comes from the date, so the phone and the laptop always share the same one.
+export const PFD_TIME = '10:00';
 const eventId = d => `d15c0000-0000-4000-8000-${d.replace(/-/g, '').padStart(12, '0')}`;
 
 export function syncPointDays() {
   const want = new Map(pointDays().filter(d => d.remind && d.date >= addDays(todayYmd(), -1)).map(d => [d.date, d]));
   const have = new Map(store.list('event').filter(e => e.auto === 'points').map(e => [e.date, e]));
   for (const [date, d] of want) {
-    const at = combine(date, '09:00');
+    const at = combine(date, PFD_TIME);
     const e = have.get(date);
     const iso = at.toISOString();
     const remind_at = e && e.remind_at === iso ? iso : (at.getTime() > Date.now() ? iso : null);
     const fields = {
-      title: `Discuss points with ${namesLabel(d.people)}`,
+      title: `PFD with ${namesLabel(d.people)}`,
       notes: `${d.count === 1 ? '1 point' : d.count + ' points'} to discuss`,
-      remind_at, person_id: d.people[0] || null
+      remind_at, person_id: d.people[0] || null, time: PFD_TIME
     };
     if (e) {
-      if (e.title !== fields.title || e.notes !== fields.notes || e.remind_at !== fields.remind_at || e.person_id !== fields.person_id) store.update(e.id, fields);
+      if (e.title !== fields.title || e.notes !== fields.notes || e.remind_at !== fields.remind_at || e.person_id !== fields.person_id || e.time !== fields.time) store.update(e.id, fields);
     } else {
-      store.create('event', { ...fields, date, time: '09:00', end_time: '', place: '', color: 'violet', remind: 'at', auto: 'points', done: false }, { id: eventId(date) });
+      store.create('event', { ...fields, date, end_time: '', place: '', color: 'violet', remind: 'at', auto: 'points', done: false }, { id: eventId(date) });
     }
   }
   for (const [date, e] of have) if (!want.has(date)) store.remove(e.id);
 }
+
+// ---------- outcome after the talk: Closed or Follow-up ----------
+// point.outcomes = { personId: { kind:'closed'|'follow', date, time, task_id } }
+// A follow-up is a to-do "Follow up with <name>" on the chosen day, linked back to the point.
+export const outcomeOf = (x, pid) => (x && x.outcomes && x.outcomes[pid]) || null;
+const openFollowTask = o => { const t = o && o.kind === 'follow' && o.task_id ? store.get(o.task_id) : null; return t && !t.done ? t : null; };
+export const followTaskOf = (x, pid) => openFollowTask(outcomeOf(x, pid));
+
+function followFields(x, pid, date, time) {
+  const p = person(pid);
+  const at = combine(date, time || PFD_TIME);
+  return {
+    title: `Follow up with ${p ? p.name : 'them'}`, notes: x.text, due_date: date, due_time: time || PFD_TIME,
+    remind: 'at', remind_at: at.getTime() > Date.now() ? at.toISOString() : null,
+    priority: x.priority === 'high' ? 'high' : null, category: '', repeat: 'none',
+    link: { kind: 'point', id: x.id, pid }
+  };
+}
+
+// Set what happened with one person. kind: 'open' (not discussed yet), 'closed' or 'follow'.
+// Keeps the to-do in step: a follow-up adds or moves it, anything else removes an open one.
+// Changes the point and its to-do only; the caller saves the point's other fields.
+export function applyOutcome(x, pid, kind, date = null, time = null) {
+  const outcomes = { ...(x.outcomes || {}) };
+  const prev = outcomes[pid];
+  const t = openFollowTask(prev);
+  if (kind === 'follow' && date) {
+    const fields = followFields(x, pid, date, time);
+    let id;
+    if (t) { store.update(t.id, fields); id = t.id; }
+    else id = store.create('task', { ...fields, done: false }).id;
+    outcomes[pid] = { kind: 'follow', date, time: time || PFD_TIME, task_id: id };
+  } else {
+    if (t) store.remove(t.id);
+    if (kind === 'closed') outcomes[pid] = prev && prev.kind === 'closed' ? prev : { kind: 'closed', date: todayYmd() };
+    else delete outcomes[pid];
+  }
+  return outcomes;
+}
+
+// Every open follow-up to-do of a point (for delete and undo).
+export const followTasks = x => Object.values((x && x.outcomes) || {}).map(openFollowTask).filter(Boolean);

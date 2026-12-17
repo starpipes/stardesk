@@ -106,7 +106,7 @@ function profileSec(ctx) {
       <label class="fl"><span>Designation</span><input class="inp" name="title" id="pr-title" value="${esc(m.title)}" autocomplete="organization-title"></label>
     </div>
     <label class="fl"><span>Company</span><input class="inp" name="company" id="pr-co" value="${esc(m.company)}" autocomplete="organization"></label>
-    <p class="hint" style="margin:0">Shown at the top of Today, on the sign-in page and in Settings. The name on the TE-01 claim form is under Claims.</p>
+    <p class="hint" style="margin:0">Shown at the top of Home, on the sign-in page and in Settings. The name on the TE-01 claim form is under Claims.</p>
     <div class="acts-l" style="margin-top:0"><button type="submit" class="btn primary">Save profile</button></div>
   </form>`;
 }
@@ -127,7 +127,7 @@ function peopleSec(ctx) {
     </div>`;
   const emailCell = p => (p.email ? `<button type="button" class="lnk" data-act="editPerson" data-id="${p.id}" data-f="email">${esc(p.email)}</button>` : `<button type="button" class="lnk add" data-act="editPerson" data-id="${p.id}" data-f="email">+ Add email</button>`);
   const body = !all.length
-    ? empty('No one added yet', 'Add your team, management and auditors once. They are used in Team work and Points.', `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add a person</button>`)
+    ? empty('No one added yet', 'Add your team, management and auditors once. They are used in Team work and PFD.', `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add a person</button>`)
     : !shown.length ? empty('No one matches', 'Try another name.')
     : `<div class="ptable-wrap hide-phone"><table class="ptable">
         <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Group</th><th scope="col">Email, for Meet invites</th><th scope="col"><span class="vh">Edit</span></th></tr></thead>
@@ -137,7 +137,7 @@ function peopleSec(ctx) {
   return `${secHead('People', all.length, `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add person</button>`)}
     ${tools}
     <div style="margin-top:14px">${body}</div>
-    <p class="hint" style="margin-top:12px">An email lets Points send a Google Calendar invite with a Meet link. People are used in Team work and Points.</p>`;
+    <p class="hint" style="margin-top:12px">An email lets PFD send a Google Calendar invite with a Meet link. People are used in Team work and PFD.</p>`;
 }
 
 function catsSec() {

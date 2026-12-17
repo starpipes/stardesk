@@ -3,7 +3,7 @@ import * as store from './store.js';
 import * as sync from './sync.js';
 import * as reminders from './reminders.js';
 import { CONFIG } from './config.js';
-import { esc, icon, STAR, toast, isSheetOpen, closeSheet } from './ui.js';
+import { esc, icon, MARK, toast, isSheetOpen, closeSheet } from './ui.js';
 import { initSwipe, isDragging } from './swipe.js';
 import { toggleTask } from './actions.js';
 import { openTaskSheet, openSnoozeSheet } from './sheets.js';
@@ -26,21 +26,22 @@ import * as Facilities from './views/facilities.js';
 import * as Loans from './views/loans.js';
 import * as Claims from './views/claims.js';
 import { toggleDue, showMonth } from './views/compliance.js';
+import { seedHolidays } from './holidays.js';
 import { openDocument } from './views/documents.js';
 
 const ROUTES = {
-  today: { view: Today, label: 'Today', icon: 'home' },
+  today: { view: Today, label: 'Home', icon: 'home' },
   tasks: { view: Tasks, label: 'To do', icon: 'tasks' },
   team: { view: Team, label: 'Team work', short: 'Team', icon: 'team' },
   calendar: { view: Calendar, label: 'Calendar', icon: 'calendar' },
-  points: { view: Points, label: 'Points', icon: 'chat' },
+  points: { view: Points, label: 'PFD', icon: 'chat' },
   facilities: { view: Facilities, label: 'Facilities', icon: 'bank' },
   loans: { view: Loans, label: 'Term loans', icon: 'trend' },
   claims: { view: Claims, label: 'Visits & claims', icon: 'receipt' },
   more: { view: More, label: 'Settings', short: 'More', icon: 'more' }
 };
 // Laptop: one menu across the top. Finance covers facilities and term loans.
-const TOP = [['today', 'Today'], ['tasks', 'To do'], ['team', 'Team work'], ['points', 'Points'], ['calendar', 'Calendar'], ['facilities', 'Finance', ['facilities', 'loans']], ['claims', 'Visits & claims']];
+const TOP = [['today', 'Home'], ['tasks', 'To do'], ['team', 'Team work'], ['points', 'PFD'], ['calendar', 'Calendar'], ['facilities', 'Finance', ['facilities', 'loans']], ['claims', 'Visits & claims']];
 // Phone: five buttons at the bottom. Calendar, finance and claims live under More.
 const BOTTOM = ['today', 'tasks', 'team', 'points', 'more'];
 
@@ -76,7 +77,7 @@ function topHTML() {
     return `<a href="#/${k}" ${on ? 'aria-current="page"' : ''}>${esc(label.toUpperCase())}${n ? `<span class="nb" title="${n} need attention">${n}</span>` : ''}</a>`;
   }).join('');
   return `<div class="top-in">
-    <a class="brand" href="#/today" aria-label="Star Desk, today"><span class="brand-tile">${STAR}</span>${STAR}<b>STAR DESK</b></a>
+    <a class="brand" href="#/today" aria-label="Star Desk, home">${MARK}<b class="wm">STAR DESK</b></a>
     <nav class="tnav" aria-label="Main menu">${nav}</nav>
     <div class="top-acts">
       <button type="button" class="tbtn" data-act="theme" aria-label="${modeLabel}" title="${modeLabel}">${icon('sun', 'ic-sun')}${icon('moon', 'ic-moon')}</button>
@@ -152,6 +153,13 @@ function openRecord(id) {
     Calendar.openEventSheet(id);
     return;
   }
+  openTask(id);
+}
+
+// A PFD follow-up opens its point; any other task opens its details.
+function openTask(id) {
+  const t = store.get(id);
+  if (t && t.link && t.link.kind === 'point' && store.get(t.link.id)) return Points.openPointSheet(t.link.id);
   openTaskSheet(id);
 }
 
@@ -187,7 +195,8 @@ function onRoute() {
 // ---------- events ----------
 const GLOBAL = {
   toggle: el => toggleTask(el.dataset.id),
-  edit: el => openTaskSheet(el.dataset.id),
+  edit: el => openTask(el.dataset.id),
+  openClaim: el => { Claims.showMonth(el.dataset.m); if (route === 'claims') return true; location.hash = '#/claims'; },
   snooze: el => openSnoozeSheet(el.dataset.id),
   newTask: () => openTaskSheet(null, { due_date: route === 'today' ? Today.selectedDay() : todayYmd() }),
   theme: () => { Theme.toggle(); return true; },
@@ -282,16 +291,22 @@ store.load();
 seedIfNeeded();
 seedCompliance();
 store.subscribe(() => render());
-// Hidden reminder events: 9:00 AM for dated points, 10:00 AM for compliance due dates and
-// documents that end. Kept in step after any change made on this device, once the cloud copy
-// has been read, and again when the date changes.
+// Hidden reminder events: 10:00 AM for dated PFD points, compliance due dates and documents that
+// end; and the monthly claim to-do. Kept in step after any change made on this device, once the
+// cloud copy has been read, and again when the date changes.
 const keepReminders = () => {
   for (const f of [syncPointDays, syncComplianceReminders, syncDocReminders]) { try { f(); } catch (e) { console.warn(e); } }
+  // the claim to-do waits for the cloud copy, so a new device does not make one already done elsewhere
+  if (remDay) { try { Claims.syncClaimTodo(); } catch (e) { console.warn(e); } }
 };
 let pdTimer = null;
 store.subscribe(src => { if (src !== 'local') return; clearTimeout(pdTimer); pdTimer = setTimeout(keepReminders, 400); });
 let remDay = null;
-const dailyReminders = () => { const d = todayYmd(); if (remDay === d) return; remDay = d; keepReminders(); };
+const dailyReminders = () => {
+  const d = todayYmd(); if (remDay === d) return; remDay = d;
+  try { seedHolidays(); } catch (e) { console.warn(e); }
+  keepReminders();
+};
 sync.onChange(() => { if (sync.getState().status === 'synced') dailyReminders(); render(); });
 setTimeout(() => { if (sync.getState().status !== 'syncing') dailyReminders(); }, 15000);
 WIDE.addEventListener('change', () => render());

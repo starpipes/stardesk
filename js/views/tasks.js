@@ -36,7 +36,7 @@ export function render(ctx) {
     && (st.cat === 'all' || (t.category || '') === st.cat)
     && (!q || `${t.title} ${t.notes || ''} ${t.category || ''}`.toLowerCase().includes(q));
   const pdays = pointDays();
-  const pMatch = d => st.cat === 'all' && (!st.high || d.high) && (!q || `points discuss ${namesLabel(d.people)}`.toLowerCase().includes(q));
+  const pMatch = d => st.cat === 'all' && (!st.high || d.high) && (!q || `pfd points discuss ${namesLabel(d.people)}`.toLowerCase().includes(q));
   const pRow = (d, mode = 'time', late = false) => pointsRow(d, { names: namesLabel(d.people), href: pointsHref(d), mode, late });
 
   const overdueAll = open.filter(t => isOverdue(t, today));
@@ -60,7 +60,7 @@ export function render(ctx) {
     const td = sOpen.filter(t => t.due_date === today);
     const pt = pdays.find(d => d.date === today && pMatch(d));
     const items = td.map(t => ({ hm: t.due_time || '99:99', html: taskRow(t, { mode: 'time', today }) }));
-    if (pt) items.push({ hm: pt.remind ? '09:00' : '99:99', html: pRow(pt) });
+    if (pt) items.push({ hm: pt.remind ? '10:00' : '99:99', html: pRow(pt) });
     items.sort((a, b) => a.hm.localeCompare(b.hm));
     const doneToday = shown.filter(t => t.done && t.due_date === today);
     const doneRows = st.showDone ? doneToday.sort(timedFirst).map(t => taskRow(t, { mode: 'time', today })) : [];
@@ -71,7 +71,7 @@ export function render(ctx) {
     const groups = new Map();
     const add = (d, hm, html) => { if (!groups.has(d)) groups.set(d, []); groups.get(d).push({ hm, html }); };
     for (const t of sOpen.filter(t => t.due_date && t.due_date > today)) add(t.due_date, t.due_time || '99:99', taskRow(t, { mode: 'time', today }));
-    for (const d of pdays.filter(d => d.date > today && pMatch(d))) add(d.date, d.remind ? '09:00' : '99:99', pRow(d));
+    for (const d of pdays.filter(d => d.date > today && pMatch(d))) add(d.date, d.remind ? '10:00' : '99:99', pRow(d));
     body = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
       .map(([d, xs]) => group(dayLabel(d, today), xs.sort((a, b) => a.hm.localeCompare(b.hm)).map(x => x.html))).join('');
   } else if (st.seg === 'anytime') {
@@ -106,8 +106,8 @@ export function render(ctx) {
   // side: what each tag means, and the next few days
   const until = addDays(today, 7);
   const soon = [];
-  for (const t of open) if (t.due_date && t.due_date > today && t.due_date <= until) soon.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
-  for (const d of pdays) if (d.date > today && d.date <= until) soon.push({ d: d.date, hm: '09:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">Points with ${esc(namesLabel(d.people))} · ${d.count}</span></a>` });
+  for (const t of open) if (t.due_date && t.due_date > today && t.due_date <= until) soon.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : t.link && t.link.kind === 'claim' ? 't' : t.link && t.link.kind === 'point' ? 'p' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
+  for (const d of pdays) if (d.date > today && d.date <= until) soon.push({ d: d.date, hm: '10:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">PFD with ${esc(namesLabel(d.people))} · ${d.count}</span></a>` });
   soon.sort((a, b) => a.d.localeCompare(b.d) || a.hm.localeCompare(b.hm));
   let soonHtml = '', lastD = '';
   for (const s of soon.slice(0, 8)) {
@@ -120,7 +120,8 @@ export function render(ctx) {
         <div class="legend-list">
           <div><b>YOURS</b><span>Tasks you add</span></div>
           <div><b style="color:var(--blu)">TEAM</b><span>A follow-up on the due date of work you gave</span></div>
-          <div><b style="color:var(--pur)">POINTS</b><span>Points you set to discuss on that day</span></div>
+          <div><b style="color:var(--pur)">PFD</b><span>Points set to discuss on that day, and follow-ups after a talk</span></div>
+          <div><b style="color:var(--teal)">CLAIM</b><span>The travel claim to submit, on the 1st working day of each month</span></div>
           <div><b style="color:var(--ort)">HIGH</b><span>Only two levels: High or normal</span></div>
         </div>
       </section>

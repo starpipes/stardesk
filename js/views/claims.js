@@ -2,8 +2,9 @@
 // TE-01 travel expense claim, printed on A4 landscape (PDF) or saved to Excel.
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
-import { todayYmd, addDays, addMonths, parseYmd, dm, dmy, dmyNum, fmtDate, plural, DOW_S, MON_S, MON_L } from '../dates.js';
-import { pageHead, empty } from '../components.js';
+import { todayYmd, addDays, addMonths, parseYmd, dm, dmy, dmyNum, fmtDate, fmtTime, plural, combine, dowOf, DOW_S, MON_S, MON_L } from '../dates.js';
+import { pageHead, empty, setClaimInfo } from '../components.js';
+import { setDone } from '../tasks.js';
 import { loadXLSX } from '../xlsx.js';
 import { pickerHTML, setPickerValue } from '../picker.js';
 
@@ -73,6 +74,65 @@ const STATUS = { draft: ['Not submitted', 'var(--slate)', 'var(--slate-s)'], sub
 
 const st = { month: null, preview: false };
 
+// ---------- the monthly to-do: submit last month's claim ----------
+// On the 1st of each month a to-do at 9:30 AM asks to submit last month's claim to accounts.
+// A Sunday or holiday moves it to the next working day; Saturday is a working day.
+// Its id comes from the month, so the phone and the laptop share one. Mark submitted ticks it off.
+export const CLAIM_TIME = '09:30';
+const todoId = dueMonth => store.stableId('c1a10d00', dueMonth);
+export function workingDayFrom(d) {
+  const hol = new Set(store.list('holiday').map(h => h.date));
+  let x = d;
+  for (let i = 0; i < 21 && (dowOf(x) === 0 || hol.has(x)); i++) x = addDays(x, 1);
+  return x;
+}
+export const claimTodoFor = m => store.list('task').find(t => t.link && t.link.kind === 'claim' && t.link.month === m) || null;
+const remindAt = d => { const at = combine(d, CLAIM_TIME); return at.getTime() > Date.now() ? at.toISOString() : null; };
+
+export function syncClaimTodo(today = todayYmd()) {
+  for (const n of [0, 1]) {
+    const dueMonth = addMonths(`${today.slice(0, 7)}-01`, n, 1).slice(0, 7);
+    const claimMonth = addMonths(`${dueMonth}-01`, -1, 1).slice(0, 7);
+    const due = workingDayFrom(`${dueMonth}-01`);
+    const id = todoId(dueMonth);
+    if (!store.has(id)) {
+      if (due < today) continue;
+      const c = claimId(claimMonth);
+      if (c && c.status !== 'draft') continue;
+      store.create('task', {
+        title: `Submit ${MON_L[parseYmd(`${claimMonth}-01`).getMonth()]} travel claim to accounts`, notes: '',
+        due_date: due, due_time: CLAIM_TIME, remind: 'at', remind_at: remindAt(due), priority: null, category: '', repeat: 'none',
+        link: { kind: 'claim', month: claimMonth }, auto_date: due, done: false
+      }, { id });
+      continue;
+    }
+    // holidays added later can move it, unless you moved it yourself
+    const t = store.get(id);
+    if (t && !t.done && t.auto_date && t.due_date === t.auto_date && t.auto_date !== due && t.remind !== 'custom') {
+      store.update(id, { due_date: due, auto_date: due, remind_at: remindAt(due) });
+    }
+  }
+}
+
+// Mark a month's claim submitted, and tick its to-do. Returns an undo function.
+export function markSubmitted(m) {
+  const c = claimRec(m);
+  const snap = store.snapshot(c.id);
+  const t = claimTodoFor(m);
+  const tsnap = t ? store.snapshot(t.id) : null;
+  store.update(c.id, { status: 'submitted', submitted_on: todayYmd(), paid_on: null });
+  if (t && !t.done) setDone(t.id, true);
+  return () => { if (tsnap) store.restore(tsnap); store.restore(snap); };
+}
+
+// The line under the to-do: "Claims · ₹690 · 2 visits"
+setClaimInfo(m => {
+  const vs = visitsIn(m);
+  if (!vs.length) return 'Claims · no visits yet';
+  return `Claims · ${money0(vs.reduce((s, v) => s + figures(v).amount, 0))} · ${plural(vs.length, 'visit')}`;
+});
+export function showMonth(m) { st.month = m; st.preview = false; }
+
 // ---------- the page ----------
 function frequentTrips() {
   const seen = new Map();
@@ -107,6 +167,8 @@ export function render(ctx) {
   const status = (claim && claim.status) || 'draft';
   const [sl, sfg, sbg] = STATUS[status];
   const trips = frequentTrips();
+  const todo0 = claimTodoFor(m);
+  const todo = todo0 && !todo0.done ? todo0 : null;
 
   const monthNav = `<div class="wk-head">
       <span class="wk-title cal-title">${monthLabel(m)}</span>
@@ -132,13 +194,14 @@ export function render(ctx) {
   const statusCard = `<section class="side-card claim-card" aria-labelledby="cl-h">
       <div class="sh"><h2 id="cl-h">Claim for ${esc(MON_S[parseYmd(`${m}-01`).getMonth()])}</h2><span class="dtag" style="background:${sbg};color:${sfg}">${sl}${claim && claim.submitted_on && status === 'submitted' ? ' ' + esc(dm(claim.submitted_on)) : ''}${claim && claim.paid_on && status === 'paid' ? ' ' + esc(dm(claim.paid_on)) : ''}</span></div>
       <div class="big-n">${esc(money0(total))}<small>${plural(visits.length, 'visit')}${km ? ` · ${km} km` : ''}</small></div>
+      ${todo && status === 'draft' ? `<button type="button" class="claim-todo" data-act="edit" data-id="${todo.id}">${icon('bell')}<span><b>To-do on ${esc(fmtDate(todo.due_date))}${todo.due_time ? `, ${esc(fmtTime(todo.due_time))}` : ''}</b><small>Submit to accounts</small></span></button>` : ''}
       <div class="acts-l" style="margin-top:14px">
         <button type="button" class="btn primary" data-act="preview" ${visits.length ? '' : 'disabled'}>${icon('receipt')}TE-01 claim form</button>
         ${visits.length && status === 'draft' ? '<button type="button" class="btn" data-act="setStatus" data-v="submitted">Mark submitted</button>' : ''}
         ${status === 'submitted' ? '<button type="button" class="btn" data-act="setStatus" data-v="paid">Mark paid</button>' : ''}
         ${status !== 'draft' ? '<button type="button" class="btn ghost sm" data-act="setStatus" data-v="draft">Undo status</button>' : ''}
       </div>
-      <p class="hint" style="margin-top:10px">Print or save as PDF on A4 landscape, or download Excel.</p>
+      <p class="hint" style="margin-top:10px">${todo && status === 'draft' ? 'Mark submitted also ticks the to-do. ' : ''}Print or save as PDF on A4 landscape, or download Excel.</p>
     </section>`;
 
   return `
@@ -315,9 +378,16 @@ export const actions = {
   print() { printSheet(); },
   excel() { downloadExcel(); },
   setStatus(el) {
+    const s = el.dataset.v;
+    if (s === 'submitted') {
+      const t = claimTodoFor(st.month);
+      const ticks = t && !t.done;
+      const undo = markSubmitted(st.month);
+      toast(ticks ? 'Claim marked submitted · to-do ticked' : 'Claim marked submitted', { actionLabel: 'Undo', action: undo });
+      return;
+    }
     const c = claimRec(st.month);
     const snap = store.snapshot(c.id);
-    const s = el.dataset.v;
     store.update(c.id, { status: s, submitted_on: s === 'draft' ? null : (s === 'submitted' ? todayYmd() : c.submitted_on || todayYmd()), paid_on: s === 'paid' ? todayYmd() : null });
     toast(s === 'draft' ? 'Claim marked as not submitted' : `Claim marked ${STATUS[s][0].toLowerCase()}`, { actionLabel: 'Undo', action: () => store.restore(snap) });
   }

@@ -1,6 +1,6 @@
-// Star Desk service worker: lets the app open offline, and shows reminders.
+﻿// Star Desk service worker: lets the app open offline, and shows reminders.
 // Change VERSION whenever any app file changes, so devices pick up the update.
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const CACHE = `stardesk-${VERSION}`;
 const RUNTIME = 'stardesk-runtime';
 const SHELL = [
@@ -8,7 +8,7 @@ const SHELL = [
   'js/main.js', 'js/config.js', 'js/store.js', 'js/sync.js', 'js/dates.js', 'js/ui.js', 'js/tasks.js',
   'js/components.js', 'js/swipe.js', 'js/actions.js', 'js/sheets.js', 'js/reminders.js',
   'js/money.js', 'js/links.js', 'js/people.js', 'js/files.js', 'js/xlsx.js', 'js/theme.js', 'js/pointsdata.js', 'js/picker.js', 'js/cats.js', 'js/signin.js',
-  'js/compliance.js', 'js/documents.js',
+  'js/compliance.js', 'js/documents.js', 'js/leaves.js', 'js/holidays.js',
   'js/views/today.js', 'js/views/tasks.js', 'js/views/more.js',
   'js/views/team.js', 'js/views/calendar.js', 'js/views/points.js', 'js/views/facilities.js', 'js/views/loans.js', 'js/views/claims.js',
   'js/views/compliance.js', 'js/views/documents.js',

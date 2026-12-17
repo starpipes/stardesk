@@ -18,24 +18,33 @@ function rightCol(t, mode, late) {
   return '<span class="tw any">ANY<br>TIME</span>';
 }
 
+// The claims screen fills this in: the line under the monthly claim to-do ("Claims · ₹690 · 2 visits").
+let claimInfo = () => 'Claims';
+export const setClaimInfo = f => { claimInfo = f; };
+
 // One task. mode: 'plan' or 'time' (time on the right), 'date' (date on the right), 'none'.
 export function taskRow(t, { mode = 'date', today } = {}) {
   const done = !!t.done;
   const late = isOverdue(t, today);
   const team = sourceOf(t) === 'team';
+  const kind = t.link && t.link.kind;
+  const pfd = kind === 'point', claim = kind === 'claim';
   const high = t.priority === 'high';
   const meta = [];
   if (team) meta.push('From Team work');
+  if (claim) meta.push(claimInfo(t.link.month));
   if (t.category && !team) meta.push(t.category);
   if (t.notes) { const n = t.notes.split('\n')[0]; meta.push(n.length > 70 ? n.slice(0, 68) + '…' : n); }
   const inlParts = [];
   if (high && !done) inlParts.push('<span class="tagi high">High</span>');
   if (team) inlParts.push('<span class="tagi team">Team</span>');
+  if (pfd) inlParts.push('<span class="tagi pts">PFD</span>');
   const inl = inlParts.map((s, i) => s.replace('</span>', (i < inlParts.length - 1 || meta.length) ? ' · </span>' : '</span>')).join('');
   const pills = [];
   if (t.remind_at && !done) pills.push(`<span class="pl pl-rem">${icon('bell')}${esc(reminderLabel(t))}</span>`);
   if (t.repeat && t.repeat !== 'none') pills.push(`<span class="pl pl-rep">${icon('repeat')}${esc(REPEAT[t.repeat])}</span>`);
-  const tags = `${team ? '<span class="tag team">Team</span>' : ''}${high && !done ? '<span class="tag high">High</span>' : ''}`;
+  const go = claim && !done ? `<button type="button" class="tgo" data-act="openClaim" data-m="${esc(t.link.month)}">${icon('receipt')}Open claim</button>` : '';
+  const tags = `${go}${team ? '<span class="tag team">Team</span>' : ''}${pfd ? '<span class="tag pts">PFD</span>' : ''}${claim ? '<span class="tag clm">Claim</span>' : ''}${high && !done ? '<span class="tag high">High</span>' : ''}`;
   const title = esc(t.title);
   return `<div class="trow${done ? ' is-done' : ''}"><div class="sw"><div class="sw-bg" aria-hidden="true"><span class="sw-l">${icon('check')}${done ? 'Not done' : 'Done'}</span><span class="sw-r">Remind later${icon('clock')}</span></div><div class="sw-card" data-swipe="${t.id}"><button type="button" class="chk${high ? ' p-high' : ''}${late && !done ? ' late' : ''}" data-act="toggle" data-id="${t.id}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${title}"><span>${icon('check')}</span></button><button type="button" class="tb" data-act="edit" data-id="${t.id}"><span class="tt">${title}</span>${meta.length || inl ? `<span class="tm">${inl}${esc(meta.join(' · '))}</span>` : ''}${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}</button>${tags}${rightCol(t, mode, late)}<button type="button" class="snz" data-act="snooze" data-id="${t.id}" aria-label="Remind me later: ${title}" title="Remind me later">${icon('clock')}</button></div></div></div>`;
 }
@@ -43,8 +52,8 @@ export function taskRow(t, { mode = 'date', today } = {}) {
 // A row for points set for a day: not a task, it opens the points list.
 export function pointsRow(d, { names, href, mode = 'time', late = false } = {}) {
   const dd = parseYmd(d.date);
-  const right = mode === 'date' ? `<span class="tw date${late ? ' late' : ''}">${DOW_S[dd.getDay()].toUpperCase()} ${dd.getDate()}</span>` : (d.remind ? '<span class="tw">9:00<small>AM</small></span>' : '<span class="tw any">ANY<br>TIME</span>');
-  return `<div class="trow prow-link"><div class="sw-card"><button type="button" class="chk" data-act="goto" data-href="${href}" aria-label="Open the points for ${esc(names)}"><span>${icon('chat')}</span></button><button type="button" class="tb" data-act="goto" data-href="${href}"><span class="tt">Discuss with ${esc(names)}</span><span class="tm"><span class="tagi pts">Points · </span>${d.count === 1 ? '1 point' : d.count + ' points'} to discuss · opens the list</span></button><span class="tag pts">Points</span>${d.high ? '<span class="tag high">High</span>' : ''}${right}</div></div>`;
+  const right = mode === 'date' ? `<span class="tw date${late ? ' late' : ''}">${DOW_S[dd.getDay()].toUpperCase()} ${dd.getDate()}</span>` : (d.remind ? '<span class="tw">10:00<small>AM</small></span>' : '<span class="tw any">ANY<br>TIME</span>');
+  return `<div class="trow prow-link"><div class="sw-card"><button type="button" class="chk" data-act="goto" data-href="${href}" aria-label="Open the PFD list for ${esc(names)}"><span>${icon('chat')}</span></button><button type="button" class="tb" data-act="goto" data-href="${href}"><span class="tt">Discuss with ${esc(names)}</span><span class="tm"><span class="tagi pts">PFD · </span>${d.count === 1 ? '1 point' : d.count + ' points'} to discuss · opens the list</span></button><span class="tag pts">PFD</span>${d.high ? '<span class="tag high">High</span>' : ''}${right}</div></div>`;
 }
 
 // A compliance due date in a list of tasks: the circle marks it done, the text opens Compliance.

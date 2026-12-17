@@ -1,13 +1,14 @@
-// Points: things to raise with people. A point can be for several people and have a date to
-// discuss it; dated points show in To do and Today, with a 9:00 AM reminder if wanted.
+// PFD (points for discussion): things to raise with people. A point can be for several people and
+// have a date to discuss it; dated points show in To do and Home, with a 10:00 AM reminder if wanted.
 // Each person ticks off separately: the point is finished once it is discussed with everyone.
+// After the talk each person gets an outcome: Closed, or Follow-up (a to-do on a chosen day).
 import * as store from '../store.js';
 import { esc, icon, toast, openSheet, closeSheet } from '../ui.js';
-import { todayYmd, addDays, dm, dmy, parseYmd, DOW_S, MON_S, plural, fmtDate } from '../dates.js';
+import { todayYmd, addDays, dm, dmy, parseYmd, DOW_S, MON_S, plural, fmtDate, fmtTime, startOfWeek } from '../dates.js';
 import { pageHead, empty } from '../components.js';
 import { openTaskSheet } from '../sheets.js';
 import { GROUPS, GROUP_ORDER, avatar, listPeople, person, openPersonSheet, firstName, searchPeople, nameRank } from '../people.js';
-import { peopleOf, doneWith, isOpenFor, openPoints as allOpen, pointsFor, openFor, byWaiting, tick, nextDateFor, namesLabel } from '../pointsdata.js';
+import { peopleOf, doneWith, isOpenFor, openPoints as allOpen, pointsFor, openFor, byWaiting, tick, nextDateFor, namesLabel, outcomeOf, followTaskOf, followTasks, applyOutcome, setFollowUp, PFD_TIME } from '../pointsdata.js';
 import { datePickerHTML, setPickerValue } from '../picker.js';
 import { me } from '../cats.js';
 
@@ -57,7 +58,10 @@ function pointRow(x, pid, today) {
   const others = peopleOf(x).filter(id => id !== pid);
   const meta = done
     ? `Discussed ${esc(dm(dw[pid]))}${x.outcome ? ' · ' + esc(x.outcome) : ''}`
-    : [`Added ${esc(dm(x.raised_on || today))}`, x.remind && x.discuss_on && x.discuss_on >= today ? 'reminder 9:00 AM' : ''].filter(Boolean).join(' · ');
+    : [`Added ${esc(dm(x.raised_on || today))}`, x.remind && x.discuss_on && x.discuss_on >= today ? 'reminder 10:00 AM' : ''].filter(Boolean).join(' · ');
+  // after the talk: an open follow-up shows its date; otherwise "Closed"
+  const ft = done ? followTaskOf(x, pid) : null;
+  const oTag = !done ? '' : ft ? `<span class="tag pts">Follow-up · ${esc(dm(ft.due_date))}</span>` : '<span class="tag ok">Closed</span>';
   const also = others.length ? `<span class="also"><em>ALSO WITH</em>${others.map(id => {
     const p = person(id);
     const on = dw[id];
@@ -71,7 +75,7 @@ function pointRow(x, pid, today) {
       <span class="tm">${meta}</span>
       ${also}
     </button>
-    ${x.priority === 'high' && !done ? '<span class="tag high">High</span>' : ''}
+    ${x.priority === 'high' && !done ? '<span class="tag high">High</span>' : ''}${oTag}
   </div>`;
 }
 
@@ -113,7 +117,7 @@ function personPanel(p, ctx) {
       <div class="plist2">${xs.map(x => pointRow(x, p.id, today)).join('')}</div></section>`;
   }).join('');
 
-  return `<section class="pp" aria-label="Points for ${esc(p.name)}">
+  return `<section class="pp" aria-label="PFD for ${esc(p.name)}">
     <div class="pp-head">
       ${ctx.wide ? '' : `<a class="ibtn" href="#/points" aria-label="Back to people">${icon('left')}</a>`}
       ${avatar(p, 'xl')}
@@ -172,7 +176,7 @@ export function render(ctx) {
   const todayN = open.filter(x => x.discuss_on === today).length;
   const nextD = open.map(x => x.discuss_on).filter(d => d && d > today).sort()[0];
   const subHtml = `${open.length} TO DISCUSS${todayN ? ` · <span style="color:var(--ort)">${todayN} TODAY</span>` : ''}${nextD ? ` · NEXT ${esc(shortDay(nextD).toUpperCase())}` : ''}`;
-  const head = pageHead({ title: 'Points', subHtml, action: `<button type="button" class="hadd" data-act="newPoint" aria-label="Add point">${icon('plus')}<span class="hide-phone">Add point</span></button>` });
+  const head = pageHead({ title: 'PFD', subHtml, action: `<button type="button" class="hadd" data-act="newPoint" aria-label="Add point">${icon('plus')}<span class="hide-phone">Add point</span></button>` });
 
   if (!people.length) {
     return `${head}<div class="page">${empty('Add the people you meet', 'Add your MD, directors, auditors or team. Then keep a list of points for each of them.', `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add a person</button>`)}</div>`;
@@ -213,8 +217,9 @@ export const actions = {
     if (on) {
       navigator.vibrate?.(12);
       const still = peopleOf(store.get(x.id) || x).filter(id => id !== pid && !doneWith(store.get(x.id) || x)[id]);
-      const msg = still.length ? `Discussed with ${p ? firstName(p.name) : 'them'} · still open with ${namesLabel(still)}` : `Discussed with ${p ? firstName(p.name) : 'them'}`;
-      toast(msg, { actions: [{ label: 'Add outcome', fn: () => openPointSheet(x.id, {}, true) }, { label: 'Undo', fn: undo }], duration: 7000 });
+      const who = p ? firstName(p.name) : 'them';
+      const msg = still.length ? `Closed with ${who} · still open with ${namesLabel(still)}` : `Discussed and closed with ${who}`;
+      toast(msg, { actions: [{ label: 'Follow-up', fn: () => openFollowSheet(x.id, pid) }, { label: 'Undo', fn: undo }], duration: 8000 });
     } else toast('Back on the list', { actionLabel: 'Undo', action: undo });
   },
   meet() { window.open('https://meet.google.com/new', '_blank', 'noopener'); },
@@ -275,7 +280,7 @@ function openSetDateSheet(pid) {
   <div class="tf">
     <div class="chips-row">${[[today, 'Today'], [addDays(today, 1), 'Tomorrow'], [addDays(today, 2), shortDay(addDays(today, 2))], [addDays(today, 3), shortDay(addDays(today, 3))]].map(([d, l]) => `<button type="button" class="chip" data-s="d" data-v="${d}">${esc(l)}</button>`).join('')}</div>
     <label class="fl"><span>Or pick a date</span><input class="inp" type="date" data-s="pick" min="${today}"></label>
-    <label class="switch"><span>Remind me at 9:00 AM that day</span><input type="checkbox" data-s="rem" checked></label>
+    <label class="switch"><span>Remind me at 10:00 AM that day</span><input type="checkbox" data-s="rem" checked></label>
     <div class="sh-acts"><span class="sp"></span><button type="button" class="btn" data-s="close">Cancel</button><button type="button" class="btn primary" data-s="ok" disabled>Set date</button></div>
   </div>`;
   openSheet(html, {
@@ -300,6 +305,57 @@ function openSetDateSheet(pid) {
   });
 }
 
+// ---------- follow up with one person: a to-do on a chosen day, 10:00 AM unless changed ----------
+const followChips = today => [[addDays(today, 1), 'Tomorrow'], [addDays(startOfWeek(today), 7), 'Next week']];
+const followSay = (pid, day, time) => {
+  const p = person(pid);
+  return day ? `Adds a to-do on <b>${esc(fmtDate(day))} at ${esc(fmtTime(time || PFD_TIME))}</b>: “Follow up with ${esc(p ? p.name : 'them')}”.` : 'Pick the day to follow up.';
+};
+export function openFollowSheet(id, pid) {
+  const x = store.get(id);
+  if (!x) return;
+  const p = person(pid);
+  const today = todayYmd();
+  const ft = followTaskOf(x, pid);
+  let day = ft ? ft.due_date : null;
+  const html = `
+  <div class="sh-top"><div><h2>Follow up with ${esc(p ? firstName(p.name) : 'them')}</h2><div class="sub">${esc(x.text)}</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+  <div class="tf">
+    <div class="fl"><span id="fu-dl">On</span>
+      <div class="chips-row" role="group" aria-labelledby="fu-dl">${followChips(today).map(([d, l]) => `<button type="button" class="chip" data-s="d" data-v="${d}">${esc(l)}</button>`).join('')}</div>
+      <input class="inp" type="date" data-s="pick" min="${today}" value="${day || ''}" aria-label="Pick a date">
+    </div>
+    <label class="fl"><span>Time</span><input class="inp" type="time" data-s="time" value="${ft && ft.due_time ? ft.due_time : PFD_TIME}"></label>
+    <p class="oc-say" data-s="say"></p>
+    <div class="sh-acts"><span class="sp"></span><button type="button" class="btn" data-s="close">Cancel</button><button type="button" class="btn primary" data-s="ok" disabled>${ft ? 'Move to-do' : 'Add to-do'}</button></div>
+  </div>`;
+  openSheet(html, {
+    label: 'Follow up',
+    onMount(el) {
+      const ok = el.querySelector('[data-s="ok"]');
+      const pick = el.querySelector('[data-s="pick"]');
+      const time = el.querySelector('[data-s="time"]');
+      const say = el.querySelector('[data-s="say"]');
+      const mark = () => {
+        el.querySelectorAll('[data-s="d"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === day)));
+        ok.disabled = !day;
+        say.innerHTML = followSay(pid, day, time.value);
+      };
+      el.querySelectorAll('[data-s="d"]').forEach(b => b.addEventListener('click', () => { day = b.dataset.v; pick.value = day; mark(); }));
+      pick.addEventListener('change', () => { day = pick.value || null; mark(); });
+      time.addEventListener('change', mark);
+      mark();
+      ok.addEventListener('click', () => {
+        if (!day) return;
+        const t = time.value || PFD_TIME;
+        const undo = setFollowUp(id, pid, day, t);
+        closeSheet();
+        toast(`Follow-up to-do · ${fmtDate(day)}, ${fmtTime(t)}`, { actionLabel: 'Undo', action: undo });
+      });
+    }
+  });
+}
+
 // ---------- the point sheet: new or edit ----------
 export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = null) {
   const x = id ? store.get(id) : null;
@@ -309,6 +365,13 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
   const v = draft ? { ...(x || base), ...draft } : (x ? { ...x, people: peopleOf(x) } : base);
   const dw = x ? { ...doneWith(x) } : {};
   if (draft && draft.dw) Object.assign(dw, draft.dw);
+  // after the talk, per person: open (not discussed yet), closed, or follow-up on a day and time
+  const oc = {};
+  for (const pid of v.people) {
+    const ft = x ? followTaskOf(x, pid) : null;
+    oc[pid] = !dw[pid] ? { kind: 'open' } : ft ? { kind: 'follow', date: ft.due_date, time: ft.due_time || PFD_TIME } : { kind: 'closed' };
+  }
+  if (draft && draft.oc) Object.assign(oc, draft.oc);
   const all = listPeople();
   const chosen = new Set(v.people);
   const sel = shortDay;
@@ -330,8 +393,8 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
       ${datePickerHTML({ name: 'discuss_on', value: v.discuss_on || '', quick: [], none: 'Pick a date', clear: false, label: 'Pick a date', cls: 'pk-pick' })}
     </div>
     <div class="fl"><span id="ptf-pl">Priority</span><div class="segc" role="radiogroup" aria-labelledby="ptf-pl"><label><input type="radio" name="priority" value="high" ${v.priority === 'high' ? 'checked' : ''}><span>High</span></label><label><input type="radio" name="priority" value="" ${v.priority !== 'high' ? 'checked' : ''}><span>Normal</span></label></div></div>
-    <label class="switch" data-s="remw"><span>Remind me at 9:00 AM that day</span><input type="checkbox" name="remind" ${v.remind !== false ? 'checked' : ''}></label>
-    ${x ? `<div class="fl"><span>Discussed</span><div data-s="dlist" style="display:flex;flex-direction:column;gap:8px"></div></div>
+    <label class="switch" data-s="remw"><span>Remind me at 10:00 AM that day</span><input type="checkbox" name="remind" ${v.remind !== false ? 'checked' : ''}></label>
+    ${x ? `<div class="fl"><span>After the talk</span><div data-s="dlist" class="oc-list"></div></div>
     <label class="fl" data-s="owrap"><span>Outcome</span><textarea class="inp" name="outcome" id="ptf-out" rows="2" placeholder="What was decided?">${esc(v.outcome || '')}</textarea></label>` : ''}
     <div class="note">${icon('info')}<span>It shows in each person’s list. Tick it there once you have discussed it with that person.</span></div>
     <p class="ferr" data-s="err" role="alert" hidden></p>
@@ -356,7 +419,7 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
         text: f.text.value.trim(), details: f.details.value.trim(), people: [...chosen],
         priority: (form.querySelector('[name="priority"]:checked') || {}).value || null,
         discuss_on: f.discuss_on.value || null, remind: f.remind.checked,
-        outcome: f.outcome ? f.outcome.value.trim() : (x ? x.outcome || '' : ''), dw
+        outcome: f.outcome ? f.outcome.value.trim() : (x ? x.outcome || '' : ''), dw, oc
       });
       const refresh = () => {
         el.querySelectorAll('[data-s="p"]').forEach(b => b.setAttribute('aria-pressed', String(chosen.has(b.dataset.v))));
@@ -369,8 +432,29 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
         el.querySelector('[data-s="remw"]').hidden = !hasDate;
         if (!x) save.textContent = chosen.size > 1 ? `Add for ${chosen.size} people` : 'Add point';
         if (dlist) {
-          dlist.innerHTML = [...chosen].map(pid => { const p = person(pid); return `<label class="chk-line"><input type="checkbox" data-s="dw" data-v="${pid}" ${dw[pid] ? 'checked' : ''}><span>${esc(p ? p.name : 'Removed person')}${dw[pid] ? ` · ${esc(fmtDate(dw[pid]))}` : ''}</span></label>`; }).join('') || '<span class="hint" style="margin:0">Choose who to discuss it with.</span>';
-          dlist.querySelectorAll('[data-s="dw"]').forEach(c => c.addEventListener('change', () => { if (c.checked) dw[c.dataset.v] = today; else delete dw[c.dataset.v]; refresh(); }));
+          const fchips = followChips(today);
+          dlist.innerHTML = [...chosen].map(pid => {
+            const p = person(pid);
+            const o = oc[pid] || (oc[pid] = { kind: 'open' });
+            const seg = [['open', 'Open'], ['closed', 'Closed'], ['follow', 'Follow-up']].map(([k, l]) => `<label><input type="radio" name="oc-${pid}" value="${k}" data-s="oc" data-v="${pid}" ${o.kind === k ? 'checked' : ''}><span>${l}</span></label>`).join('');
+            const fu = o.kind !== 'follow' ? '' : `<div class="oc-fu">
+                <div class="chips-row">${fchips.map(([d, l]) => `<button type="button" class="chip" data-s="fd" data-p="${pid}" data-v="${d}" aria-pressed="${o.date === d}">${esc(l)}</button>`).join('')}</div>
+                <div class="grid2"><input class="inp" type="date" data-s="fdate" data-p="${pid}" min="${today}" value="${o.date || ''}" aria-label="Follow-up date"><input class="inp" type="time" data-s="ftime" data-p="${pid}" value="${o.time || PFD_TIME}" aria-label="Follow-up time"></div>
+                <p class="oc-say">${followSay(pid, o.date, o.time)}</p></div>`;
+            return `<div class="oc-card">
+              <div class="oc-who">${avatar(p, 'sm')}<span><b>${esc(p ? p.name : 'Removed person')}</b><small>${dw[pid] ? `Discussed ${esc(fmtDate(dw[pid]))}` : 'Not discussed yet'}</small></span></div>
+              <div class="segc" role="radiogroup" aria-label="After the talk with ${esc(p ? p.name : 'them')}">${seg}</div>${fu}</div>`;
+          }).join('') || '<span class="hint" style="margin:0">Choose who to discuss it with.</span>';
+          dlist.querySelectorAll('[data-s="oc"]').forEach(r => r.addEventListener('change', () => {
+            const pid = r.dataset.v, o = oc[pid];
+            o.kind = r.value;
+            if (o.kind === 'open') delete dw[pid]; else if (!dw[pid]) dw[pid] = today;
+            if (o.kind === 'follow') { if (!o.date) o.date = addDays(today, 1); if (!o.time) o.time = PFD_TIME; }
+            refresh();
+          }));
+          dlist.querySelectorAll('[data-s="fd"]').forEach(b => b.addEventListener('click', () => { oc[b.dataset.p].date = b.dataset.v; refresh(); }));
+          dlist.querySelectorAll('[data-s="fdate"]').forEach(i => i.addEventListener('change', () => { oc[i.dataset.p].date = i.value || null; refresh(); }));
+          dlist.querySelectorAll('[data-s="ftime"]').forEach(i => i.addEventListener('change', () => { oc[i.dataset.p].time = i.value || PFD_TIME; refresh(); }));
         }
       };
       el.querySelectorAll('[data-s="p"]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.v; if (chosen.has(k)) chosen.delete(k); else chosen.add(k); refresh(); }));
@@ -386,9 +470,12 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
       const del = el.querySelector('[data-s="delete"]');
       if (del) del.addEventListener('click', () => {
         const snap = store.snapshot(x.id);
+        // its open follow-up to-dos go too
+        const tsnaps = followTasks(x).map(t => store.snapshot(t.id));
+        tsnaps.forEach(s => store.remove(s.id));
         store.remove(x.id);
         closeSheet();
-        toast('Point deleted', { actionLabel: 'Undo', action: () => store.restore(snap) });
+        toast('Point deleted', { actionLabel: 'Undo', action: () => { tsnaps.forEach(s => store.restore(s)); store.restore(snap); } });
       });
       const mk = el.querySelector('[data-s="task"]');
       if (mk) mk.addEventListener('click', () => openTaskSheet(null, { title: read().text || x.text, due_date: f.discuss_on.value || today }));
@@ -397,6 +484,10 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
         const d = read();
         if (!d.text) { err.textContent = 'Please type a heading for the point.'; err.hidden = false; f.text.focus(); return; }
         if (!d.people.length) { err.textContent = 'Choose who to discuss it with.'; err.hidden = false; return; }
+        if (x) {
+          const miss = d.people.find(pid => oc[pid] && oc[pid].kind === 'follow' && !oc[pid].date);
+          if (miss) { const p = person(miss); err.textContent = `Pick the day to follow up with ${p ? firstName(p.name) : 'them'}.`; err.hidden = false; return; }
+        }
         const keep = {};
         for (const pid of d.people) if (dw[pid]) keep[pid] = dw[pid];
         const allDone = d.people.every(pid => keep[pid]);
@@ -406,7 +497,19 @@ export function openPointSheet(id, defaults = {}, focusOutcome = false, draft = 
           discussed_with: keep, status: allDone ? 'discussed' : 'open', discussed_on: allDone ? Object.values(keep).sort().pop() : null,
           outcome: d.outcome
         };
-        if (x) { store.update(x.id, fields); toast('Saved'); }
+        if (x) {
+          // keep the follow-up to-dos in step; people taken off the point lose theirs
+          let outcomes = { ...(x.outcomes || {}) };
+          const gone = Object.keys(outcomes).filter(pid => !d.people.includes(pid));
+          for (const pid of [...d.people, ...gone]) {
+            const o = d.people.includes(pid) ? oc[pid] || { kind: 'open' } : { kind: 'open' };
+            outcomes = applyOutcome({ ...x, ...fields, outcomes }, pid, o.kind, o.date, o.time);
+          }
+          fields.outcomes = outcomes;
+          store.update(x.id, fields);
+          const fu = d.people.filter(pid => oc[pid] && oc[pid].kind === 'follow').length;
+          toast(fu ? `Saved · ${plural(fu, 'follow-up to-do')}` : 'Saved');
+        }
         else {
           const r = store.create('point', { ...fields, raised_on: today });
           toast(`Point added for ${namesLabel(d.people)}`, { actionLabel: 'Undo', action: () => store.remove(r.id) });

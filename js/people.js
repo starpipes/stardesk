@@ -64,7 +64,7 @@ export function openPeopleManager() {
   const all = listPeople();
   const back = () => openPeopleManager();
   const html = `
-  <div class="sh-top"><div><h2>People</h2><div class="sub">${all.length ? `${all.length === 1 ? '1 person' : all.length + ' people'} · used in Team work and Points` : 'No one added yet'}</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+  <div class="sh-top"><div><h2>People</h2><div class="sub">${all.length ? `${all.length === 1 ? '1 person' : all.length + ' people'} · used in Team work and PFD` : 'No one added yet'}</div></div><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
   ${GROUP_ORDER.map(g => { const ps = all.filter(p => p.group === g); return ps.length ? `<div class="grp-h" style="margin:14px 2px 8px">${GROUPS[g]} <span class="n">${ps.length}</span></div><div class="plist" style="margin-top:0">${ps.map(p => `<button type="button" class="pcard" data-s="edit" data-id="${p.id}">${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b><small>${esc(p.role || GROUPS[p.group])}</small></span>${icon('pencil')}</button>`).join('')}</div>` : ''; }).join('')}
   <div class="sh-acts" style="margin-top:16px"><span class="sp"></span><button type="button" class="btn" data-s="close">Close</button><button type="button" class="btn primary" data-s="add">${icon('plus')}Add a person</button></div>`;
   openSheet(html, {
@@ -86,7 +86,7 @@ export function openPersonSheet(id, { group = 'team', onSaved = null, onCancel =
     <label class="fl"><span>Name</span><input class="inp" name="name" id="pf-name" value="${esc(v.name)}" placeholder="e.g. Arun Kumar" autocomplete="off"></label>
     <label class="fl"><span>Role or designation</span><input class="inp" name="role" value="${esc(v.role || '')}" placeholder="e.g. Accountant, MD, Statutory auditor" autocomplete="off"></label>
     <div class="fl"><span id="pf-gl">Group</span><div class="segc" role="radiogroup" aria-labelledby="pf-gl">${['team', 'management', 'auditors', 'other'].map(k => `<label><input type="radio" name="group" value="${k}" ${v.group === k ? 'checked' : ''}><span>${GROUPS[k]}</span></label>`).join('')}</div></div>
-    <label class="fl"><span>Email, for Meet invites</span><input class="inp" type="email" name="email" id="pf-email" value="${esc(v.email || '')}" placeholder="Optional, e.g. arun@starpipe.in" autocomplete="off" inputmode="email"><small class="hint" style="margin:0">Points adds this person to the Google Calendar invite when you schedule a Meet.</small></label>
+    <label class="fl"><span>Email, for Meet invites</span><input class="inp" type="email" name="email" id="pf-email" value="${esc(v.email || '')}" placeholder="Optional, e.g. arun@starpipe.in" autocomplete="off" inputmode="email"><small class="hint" style="margin:0">PFD adds this person to the Google Calendar invite when you schedule a Meet.</small></label>
     ${usage ? `<div class="note">${icon('info')}<span>${esc(usage)}</span></div>` : ''}
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">

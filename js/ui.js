@@ -57,8 +57,11 @@ const P = {
   video: '<rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3.5 7l8.5 6 8.5-6"/>',
   tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.6"/>',
-  palm: '<path d="M12 22V11"/><path d="M12 11C10 7 6 6 3 7c2-3 7-4 9 0 2-4 7-3 9 0-3-1-7 0-9 4z"/>'
+  palm: '<path d="M12 22V11"/><path d="M12 11C10 7 6 6 3 7c2-3 7-4 9 0 2-4 7-3 9 0-3-1-7 0-9 4z"/>',
+  gift: '<rect x="4" y="11" width="16" height="10" rx="1"/><rect x="3" y="7" width="18" height="4" rx="1"/><path d="M12 7v14"/><path d="M12 7c-1-3-3-4-4.5-4S5 5 7 7M12 7c1-3 3-4 4.5-4S19 5 17 7"/>'
 };
+// The logo: a black tile with a white "S" and an orange star, like the app icon.
+export const MARK = '<span class="bmark" aria-hidden="true"><b>S</b><svg viewBox="0 0 100 100"><polygon points="50,4 61,37 96,37 68,58 79,92 50,71 21,92 32,58 4,37 39,37" fill="#FF6A2B"/></svg></span>';
 export function icon(name, cls = '') {
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
 }

@@ -14,6 +14,7 @@ import { pointDays, namesLabel, openPoints } from '../pointsdata.js';
 import { me } from '../cats.js';
 import { openWork, isLate } from './team.js';
 import { renewalsBetween } from './facilities.js';
+import { openEventSheet, showDay } from './calendar.js';
 
 const st = { sel: null, qa: '' };
 
@@ -98,7 +99,7 @@ export function render(ctx) {
     const dd = parseYmd(d);
     const we = dd.getDay() === 0 || dd.getDay() === 6;
     const hol = hols.get(d);
-    const first = hol || (ts[0] ? ts[0].title : (pd ? `Points · ${namesLabel(pd.people)}` : (cs[0] ? cs[0].rule.name : '')));
+    const first = hol || (ts[0] ? ts[0].title : (pd ? `PFD · ${namesLabel(pd.people)}` : (cs[0] ? cs[0].rule.name : '')));
     const n = ts.length + (pd ? 1 : 0) + cs.length;
     const more = n - (hol ? 0 : 1);
     const label = first ? `${first}${more > 0 ? ` +${more}` : ''}` : '';
@@ -109,7 +110,7 @@ export function render(ctx) {
   const dayTasks = all.filter(t => t.due_date === sel).sort(timedFirst);
   const pd = pByDate.get(sel);
   const items = dayTasks.map(t => ({ hm: t.due_time || '99:99', html: taskRow(t, { mode: 'plan', today }) }));
-  if (pd) items.push({ hm: pd.remind ? '09:00' : '99:99', html: pointsRow(pd, { names: namesLabel(pd.people), href: pointsHref(pd) }) });
+  if (pd) items.push({ hm: pd.remind ? '10:00' : '99:99', html: pointsRow(pd, { names: namesLabel(pd.people), href: pointsHref(pd) }) });
   const cDay = duesBetween(sel, sel);
   for (const c of cDay) items.push({ hm: '99:99', html: compRow(c) });
   items.sort((a, b) => a.hm.localeCompare(b.hm));
@@ -123,7 +124,7 @@ export function render(ctx) {
   const planTitle = n === 0 ? 'To do today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : (n > 1 && n < 7 ? DOW_L[parseYmd(sel).getDay()] : fmtDate(sel));
   const dTotal = dayTasks.length + cDay.length, dDone = dayTasks.filter(t => t.done).length + cDay.filter(c => c.done).length;
   const planBody = rows.length ? `<div class="box">${rows.join('')}</div>` : `<div style="margin-top:10px">${sel === today
-    ? empty('Nothing planned for today', 'Type in the box above, e.g. “Call SBI tomorrow 3pm”.')
+    ? empty('Nothing planned for today', 'Type in the box above to add a task.')
     : empty('Nothing planned', 'Add something for this day.', `<button type="button" class="btn sm" data-act="newForDay">${icon('plus')}Add a task</button>`)}</div>`;
 
   const overdueBlock = (sel === today && lateCount) ? `
@@ -141,15 +142,18 @@ export function render(ctx) {
   const tiles = `<div class="tiles">
       <a class="tile-n${lateCount ? ' red' : ''}" href="#/tasks"><b>${two(lateCount)}</b><span>Overdue</span></a>
       <a class="tile-n blu" href="#/team"><b>${two(work.length)}</b><span>Team work open${workLate ? ` · <span class="red">${workLate} late</span>` : ''}</span></a>
-      <a class="tile-n pur" href="#/points"><b>${two(ptsOpen)}</b><span>Points to discuss</span></a>
+      <a class="tile-n pur" href="#/points"><b>${two(ptsOpen)}</b><span>PFD to discuss</span></a>
       ${ren ? `<a class="tile-n or" href="#/facilities"><b>${two(Math.max(0, diffDays(today, ren.date)))}</b><span>Days · ${esc(ren.title)}</span></a>`
         : `<a class="tile-n grn" href="#/tasks"><b>${two(todays.filter(t => t.done).length)}</b><span>Done today</span></a>`}
     </div>`;
 
   const until = addDays(today, 14);
   const cu = [];
-  for (const t of all) if (!t.done && t.due_date && t.due_date > today && t.due_date <= until) cu.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
-  for (const d of pdays) if (d.date > today && d.date <= until) cu.push({ d: d.date, hm: '09:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">Points with ${esc(namesLabel(d.people))} · ${d.count}</span>${d.high ? '<span class="hi">HIGH</span>' : ''}</a>` });
+  for (const t of all) if (!t.done && t.due_date && t.due_date > today && t.due_date <= until) cu.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : t.link && t.link.kind === 'claim' ? 't' : t.link && t.link.kind === 'point' ? 'p' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
+  for (const d of pdays) if (d.date > today && d.date <= until) cu.push({ d: d.date, hm: '10:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">PFD with ${esc(namesLabel(d.people))} · ${d.count}</span>${d.high ? '<span class="hi">HIGH</span>' : ''}</a>` });
+  // events and functions you added (not the hidden reminder ones), and holidays
+  for (const e of store.list('event')) if (!e.auto && e.date > today && e.date <= until) cu.push({ d: e.date, hm: e.time || '00:00', html: `<button type="button" class="cu" data-act="openEvent" data-id="${e.id}"><i class="${e.type === 'function' ? 'f' : 'g'}"></i><span class="t">${esc(e.title)}</span>${e.time ? `<span class="cu-r">${esc(fmtTime(e.time))}</span>` : ''}</button>` });
+  for (const h of store.list('holiday')) if (h.date > today && h.date <= until) cu.push({ d: h.date, hm: '00:00', html: `<a class="cu" href="#/calendar" data-act="goCal" data-d="${h.date}"><i class="r"></i><span class="t">${esc(h.name)}</span><span class="cu-r">HOLIDAY</span></a>` });
   for (const c of cWeek) if (!c.done && c.date > today && c.date <= until) cu.push({ d: c.date, hm: '10:00', html: `<button type="button" class="cu" data-act="openComp" data-due="${c.date}"><i class="c"></i><span class="t">${esc(c.rule.name)} due</span></button>` });
   for (const x of expiriesBetween(addDays(today, 1), until)) cu.push({ d: x.date, hm: '10:01', html: `<button type="button" class="cu" data-act="openDocRec" data-id="${x.rec.id}"><i class="a"></i><span class="t">${esc(x.title)}</span></button>` });
   cu.sort((a, b) => a.d.localeCompare(b.d) || a.hm.localeCompare(b.hm));
@@ -161,7 +165,7 @@ export function render(ctx) {
   }
 
   return `
-  <section class="hello" aria-label="Today">
+  <section class="hello" aria-label="Home">
     <div class="hello-row">
       <div>
         <div class="g">${esc(greeting().toUpperCase())},</div>
@@ -171,7 +175,7 @@ export function render(ctx) {
       <div class="qa-wrap">
         <form class="qa" data-form="qa" autocomplete="off">
           <label for="qa-in" class="vh">Quick add a task</label>
-          <input id="qa-in" name="qa" value="${esc(st.qa)}" placeholder="Add a task, e.g. “Call SBI 3pm !”" enterkeyhint="done" autocomplete="off">
+          <input id="qa-in" name="qa" value="${esc(st.qa)}" placeholder="Add a task" enterkeyhint="done" autocomplete="off">
           <button class="qa-go" type="submit" aria-label="Add task">${icon('plus')}</button>
         </form>
         <div class="qa-hint" id="qa-hint" aria-live="polite">${esc(describe(st.qa, sel))}</div>
@@ -217,7 +221,9 @@ export const actions = {
   goToday() { st.sel = todayYmd(); return true; },
   moveAll() { moveToToday(store.list('task').filter(t => isOverdue(t)).map(t => t.id)); },
   newForDay() { openTaskSheet(null, { due_date: st.sel }); },
-  seeUpcoming() { sessionStorage.setItem('stardesk.seg', 'upcoming'); }
+  seeUpcoming() { sessionStorage.setItem('stardesk.seg', 'upcoming'); },
+  openEvent(el) { openEventSheet(el.dataset.id); },
+  goCal(el) { showDay(el.dataset.d); }
 };
 
 export function onInput(e) {

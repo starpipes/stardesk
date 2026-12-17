@@ -15,11 +15,13 @@ export function computeRemindAt(t) {
   if (r === 'none') return null;
   if (r === 'custom') return t.remind_at || null;
   if (!t.due_date) return null;
-  const base = combine(t.due_date, t.due_time || '09:00');
+  const base = combine(t.due_date, t.due_time || '09:30');
   if (r === 'at') return base.toISOString();
   if (r === 'm15') return new Date(base.getTime() - (t.due_time ? 15 * 60000 : 0)).toISOString();
   if (r === 'h1') return new Date(base.getTime() - (t.due_time ? 3600000 : 0)).toISOString();
-  if (r === 'd1') return combine(addDays(t.due_date, -1), t.due_time || '09:00').toISOString();
+  if (r === 'd1') return combine(addDays(t.due_date, -1), t.due_time || '09:30').toISOString();
+  // the day before at 9:30 AM, whatever the time (used for weddings and other functions)
+  if (r === 'd1am') return combine(addDays(t.due_date, -1), '09:30').toISOString();
   return null;
 }
 

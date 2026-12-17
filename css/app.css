@@ -13,6 +13,7 @@
   --rose:#FF8AB4;--rose-s:rgba(255,138,180,.14);
   --slate:#C9C9C4;--slate-s:rgba(255,255,255,.08);
   --ov:rgba(0,0,0,.66);--shadow:0 18px 44px rgba(0,0,0,.55);
+  --stripe:rgba(255,255,255,.11);
   color-scheme:dark;
 }
 [data-theme="light"]{
@@ -28,6 +29,7 @@
   --rose:#B0245A;--rose-s:#FAE4EC;
   --slate:#45443F;--slate-s:#ECE9E2;
   --ov:rgba(18,18,18,.45);--shadow:0 16px 40px rgba(18,18,18,.16);
+  --stripe:rgba(18,18,18,.09);
   color-scheme:light;
 }
 :root{
@@ -59,7 +61,11 @@ input::placeholder,textarea::placeholder{color:var(--fa)}
 .top-in{max-width:var(--wrap);margin:0 auto;padding:0 var(--gut);min-height:64px;display:flex;align-items:center;gap:12px 24px}
 .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--tx);flex-shrink:0}
 .star{width:26px;height:26px;flex-shrink:0}
-.brand b{font-size:13px;font-weight:800;letter-spacing:.2em;white-space:nowrap}
+/* logo: black "S." tile (same in both themes) and the big wordmark */
+.bmark{position:relative;width:34px;height:34px;border-radius:10px;background:#0B0B0C;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.bmark b{font-family:var(--head);font-weight:400;font-size:23px;line-height:1;color:#F5F5F2;margin-left:-5px;letter-spacing:0}
+.bmark svg{position:absolute;right:5px;bottom:7px;width:9px;height:9px}
+.brand .wm{font-family:var(--head);font-weight:400;font-size:24px;line-height:1;letter-spacing:.02em;white-space:nowrap}
 .tnav{display:none}
 .top-acts{display:flex;gap:8px;margin-left:auto}
 .tbtn{width:44px;height:44px;border-radius:14px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);display:flex;align-items:center;justify-content:center;padding:0;text-decoration:none;position:relative}
@@ -67,7 +73,6 @@ input::placeholder,textarea::placeholder{color:var(--fa)}
 .tbtn .dot{position:absolute;top:8px;right:8px}
 .me-av{width:44px;height:44px;border-radius:14px;background:var(--or);color:var(--onor);display:flex;align-items:center;justify-content:center;font-family:var(--head);font-size:20px;text-decoration:none;flex-shrink:0}
 [data-theme="dark"] .ic-moon,[data-theme="light"] .ic-sun{display:none}
-.brand-tile{display:none}
 .av-dot{display:none}
 @media (max-width:359px){.top-acts .sync-btn{display:none}}
 /* Laptop: the bar is one rounded capsule floating above the page. */
@@ -75,9 +80,10 @@ input::placeholder,textarea::placeholder{color:var(--fa)}
   .top{position:sticky;top:0;z-index:30;border-bottom:0;padding:calc(16px + var(--safe-t)) var(--gut) 8px}
   .top-in{min-height:68px;padding:0 12px 0 14px;gap:12px 16px;border-radius:99px;background:var(--sf);border:1px solid var(--ln);box-shadow:0 10px 30px rgba(0,0,0,.35)}
   [data-theme="light"] .top-in{box-shadow:0 10px 30px rgba(18,18,18,.10)}
-  .brand .star{display:none}
-  .brand-tile{display:flex;width:40px;height:40px;border-radius:12px;background:var(--or);color:var(--onor);align-items:center;justify-content:center;flex-shrink:0}
-  .brand-tile .star{display:block;width:24px;height:24px}
+  .bmark{width:40px;height:40px;border-radius:12px}
+  .bmark b{font-size:27px}
+  .bmark svg{right:6px;bottom:8px;width:10px;height:10px}
+  .brand .wm{font-size:28px}
   .tnav{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:2px;flex:1;min-width:0}
   .tnav a{display:flex;align-items:center;gap:7px;height:44px;padding:0 15px;border-radius:99px;color:var(--mu);font-size:11.5px;font-weight:800;letter-spacing:.1em;text-decoration:none;white-space:nowrap}
   .tnav a:hover{color:var(--tx);background:var(--sf2)}
@@ -90,7 +96,7 @@ input::placeholder,textarea::placeholder{color:var(--fa)}
   .av-dot{display:block;position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;background:var(--fa);box-shadow:0 0 0 3px var(--sf)}
   .av-dot.ok{background:var(--grn)}.av-dot.busy{background:var(--blu)}.av-dot.warn{background:var(--amb)}
 }
-@media (min-width:900px) and (max-width:1149px){.tnav a{padding:0 9px;letter-spacing:.06em;font-size:11px}.brand b{display:none}.top{padding-left:16px;padding-right:16px}}
+@media (min-width:900px) and (max-width:1149px){.tnav a{padding:0 9px;letter-spacing:.06em;font-size:11px}.brand .wm{display:none}.top{padding-left:16px;padding-right:16px}}
 .nb{min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--red);color:#0B0B0C;font-size:10.5px;font-weight:800;letter-spacing:0;display:inline-flex;align-items:center;justify-content:center}
 [data-theme="light"] .nb{color:#fff}
 
@@ -244,6 +250,10 @@ input::placeholder,textarea::placeholder{color:var(--fa)}
 .tag.team{color:var(--blu)}
 .tag.pts{color:var(--pur)}
 .tag.ok{color:var(--grn)}
+.tag.clm{color:var(--teal)}
+.tgo{flex-shrink:0;height:34px;padding:0 12px;border-radius:10px;border:1px solid var(--ln);background:var(--bg);color:var(--tx);display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.tgo .ic{width:15px;height:15px}
+.tgo:hover{border-color:var(--teal);color:var(--teal)}
 .tw{flex-shrink:0;min-width:64px;text-align:right;font-family:var(--head);font-size:22px;line-height:1;color:var(--tx);padding-right:6px}
 .tw small{display:block;font-family:Inter,sans-serif;font-size:10px;font-weight:800;letter-spacing:.1em;color:var(--fa);margin-top:3px}
 .tw.any{font-family:Inter,sans-serif;font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--fa)}
@@ -263,9 +273,10 @@ input::placeholder,textarea::placeholder{color:var(--fa)}
   .sw-card{gap:4px}
   .tw{min-width:52px;font-size:19px}
   .tw.date{font-size:15px}
-  .sw-card .tag{display:none}
+  .sw-card .tag,.sw-card .tgo{display:none}
   .tm .tagi{display:inline}
 }
+.side-card .trow .tgo{display:none}
 .tagi{display:none;font-weight:800;letter-spacing:.08em;font-size:11px;text-transform:uppercase}
 .tagi.high{color:var(--ort)}.tagi.team{color:var(--blu)}.tagi.pts{color:var(--pur)}
 .side-card .trow .tag{display:none}
