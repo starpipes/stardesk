@@ -8,6 +8,7 @@ import { avatar, listPeople, person, personPickOptions, openPersonSheet, byName,
 import { pickerHTML } from '../picker.js';
 import { catColor, filterCats, catOptions, catChipsHTML, mountCatChips } from '../cats.js';
 import { syncLinked, removeLinked, undoable } from '../links.js';
+import { openSendSheet } from './sendwork.js';
 
 export const STATUS = {
   not_started: ['To start', 'var(--slate-s)', 'var(--slate)'],
@@ -140,6 +141,7 @@ export function render(ctx) {
       ${pickerHTML({ id: 'wk-cat', value: st.cat, options: catOptions(cats), label: 'Category', cls: `chip-pk${st.cat !== 'all' ? ' on' : ''}` })}
       <label class="search">${icon('search')}<span class="vh">Search work</span><input id="wk-q" type="search" value="${esc(st.q)}" placeholder="Search work, people, notes" autocomplete="off"></label>
       ${isFiltered ? '<button type="button" class="btn ghost sm" data-act="clear">Clear</button>' : ''}
+      ${open.length ? `<button type="button" class="btn sm hide-desk" data-act="sendWork">${icon('mail')}Send work list</button>` : ''}
       ${sel ? `<button type="button" class="btn ghost sm" data-act="editPerson">${icon('pencil')}Edit ${esc(firstName(sel.name))}</button>` : ''}
     </div>`;
 
@@ -167,7 +169,7 @@ export function render(ctx) {
     ? `${open.length} OPEN${late.length ? ` · <span class="red">${late.length} LATE</span>` : ''} · ${team.length === 1 ? '1 PERSON' : team.length + ' PEOPLE'}<span class="hide-phone"> · DUE DATES SHOW UP IN YOUR TO DO</span>`
     : 'WORK YOU GIVE YOUR TEAM';
   return `
-  ${pageHead({ title: 'Team work', subHtml, action: `<button type="button" class="hadd" data-act="newWork" aria-label="Allocate work">${icon('plus')}<span class="hide-phone">Allocate work</span></button>` })}
+  ${pageHead({ title: 'Team work', subHtml, action: `<div class="hacts">${open.length ? `<button type="button" class="btn hide-phone" data-act="sendWork">${icon('mail')}Send work list</button>` : ''}<button type="button" class="hadd" data-act="newWork" aria-label="Allocate work">${icon('plus')}<span class="hide-phone">Allocate work</span></button></div>` })}
   <div class="page">
     <div class="tw-cols">
       ${rail}
@@ -190,6 +192,7 @@ export const actions = {
   newWork() { openWorkSheet(null, st.person !== 'all' ? { person_id: st.person } : {}); },
   openWork(el) { openWorkSheet(el.dataset.id); },
   addPerson() { openPersonSheet(null, { group: 'team' }); },
+  sendWork() { openSendSheet(st.person !== 'all' ? st.person : null); },
   editPerson() { if (st.person !== 'all') openPersonSheet(st.person); },
   cycle(el) {
     const w = store.get(el.dataset.id);

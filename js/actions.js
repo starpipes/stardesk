@@ -6,6 +6,7 @@ import { relDay, todayYmd } from './dates.js';
 import { person, firstName } from './people.js';
 import { openFollowSheet } from './views/points.js';
 import { markSubmitted } from './views/claims.js';
+import { setTripStatus, statusOf } from './trips.js';
 
 export function toggleTask(id) {
   const t = store.get(id);
@@ -35,6 +36,13 @@ export function toggleTask(id) {
       const c = store.list('claim').find(r => r.month === t.link.month);
       if (!c || c.status === 'draft') {
         toast('Marked as done', { actions: [{ label: 'Mark claim submitted', fn: () => { markSubmitted(t.link.month); toast('Claim marked submitted'); } }, { label: 'Undo', fn: undo }], duration: 8000 });
+        return;
+      }
+    }
+    if (kind === 'trip') {
+      const c = store.get(t.link.id);
+      if (c && statusOf(c) === 'draft') {
+        toast('Marked as done', { actions: [{ label: 'Mark claim submitted', fn: () => { setTripStatus(c.id, 'submitted'); toast('Claim marked submitted'); } }, { label: 'Undo', fn: undo }], duration: 8000 });
         return;
       }
     }

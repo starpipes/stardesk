@@ -15,6 +15,8 @@ import { openWorkSheet, isLate } from './team.js';
 import { renewalsBetween, openFacility } from './facilities.js';
 import { emisBetween, openLoan } from './loans.js';
 import { openVisitSheet, visitTitle } from './claims.js';
+import { openTripSheet } from './trips.js';
+import { tripDaysBetween, dayOf } from '../trips.js';
 import { duesBetween, statusOf, CKINDS, ckindOf } from '../compliance.js';
 import { expiriesBetween } from '../documents.js';
 import { openDocument } from './documents.js';
@@ -73,7 +75,8 @@ export function itemsBetween(a, b, today = todayYmd()) {
     out.push({ src: 'compliance', date: c.date, id: c.rule.id, done: !!c.done, title: c.rule.name, sub: [CKINDS[ckindOf(c.rule)][0], c.rule.what ? `${c.rule.what} ${c.label}`.trim() : c.label, s === 'soon' ? '' : words.toLowerCase()].filter(Boolean).join(' · ') });
   }
   for (const e of emisBetween(a, b)) out.push({ src: 'emi', date: e.date, id: e.rec.id, title: e.title, sub: e.sub });
-  for (const v of store.list('visit')) if (inR(v.date)) out.push({ src: 'visit', date: v.date, id: v.id, title: visitTitle(v), sub: v.purpose || 'Branch visit' });
+  for (const v of store.list('visit')) if (inR(v.date)) out.push({ src: 'visit', date: v.date, id: v.id, title: visitTitle(v), sub: v.purpose || 'Local visit' });
+  for (const x of tripDaysBetween(a, b)) out.push({ src: 'visit', date: x.date, id: x.trip.id, trip: true, first: x.date === x.trip.from, title: `${x.trip.place} trip`, sub: [x.trip.purpose, dayOf(x.trip, x.date)].filter(Boolean).join(' · ') || 'Outstation trip' });
   for (const d of pointDaysBetween(a, b)) out.push({ src: 'points', date: d.date, id: d.people[0] || '', time: d.remind ? '10:00' : null, title: `PFD with ${namesLabel(d.people)}`, sub: `Discuss ${d.count === 1 ? '1 point' : d.count + ' points'}${d.date < today ? ' · overdue' : ''}` });
   const rank = { holiday: 0, leave: 1, func: 2, event: 2, renewal: 3, compliance: 4, emi: 5, work: 6, points: 7, visit: 8, task: 9 };
   return out.sort((x, y) => x.date.localeCompare(y.date) || rank[x.src] - rank[y.src] || (x.time ? 1 : 0) - (y.time ? 1 : 0) || (x.time || '').localeCompare(y.time || ''));
@@ -110,8 +113,8 @@ function cell(d, items, ctx) {
 function agendaRow(it, today) {
   if (it.src === 'task') return taskRow(it.task, { mode: 'time', today });
   const [fg, bg] = colorOf(it);
-  const kind = { holiday: 'Holiday', event: 'Event', func: 'Function', leave: it.half ? 'Half day' : 'Leave', work: 'Work due', points: 'PFD', renewal: it.doc ? 'Ends' : 'Renewal', compliance: it.done ? 'Done' : 'Due', emi: 'EMI', visit: 'Visit' }[it.src];
-  return `<button type="button" class="ag${it.done ? ' ag-done' : ''}${it.src === 'leave' ? ' ag-lv' : ''}" data-act="openItem" data-src="${it.src}" data-id="${it.id}" data-d="${it.date}"${it.doc ? ' data-doc="1"' : ''} style="--c:${fg};--b:${bg}">
+  const kind = { holiday: 'Holiday', event: 'Event', func: 'Function', leave: it.half ? 'Half day' : 'Leave', work: 'Work due', points: 'PFD', renewal: it.doc ? 'Ends' : 'Renewal', compliance: it.done ? 'Done' : 'Due', emi: 'EMI', visit: it.trip ? 'Trip' : 'Visit' }[it.src];
+  return `<button type="button" class="ag${it.done ? ' ag-done' : ''}${it.src === 'leave' ? ' ag-lv' : ''}" data-act="openItem" data-src="${it.src}" data-id="${it.id}" data-d="${it.date}"${it.doc ? ' data-doc="1"' : ''}${it.trip ? ' data-trip="1"' : ''} style="--c:${fg};--b:${bg}">
     <span class="ag-k">${it.time ? esc(fmtTime(it.time)) : esc(kind)}</span>
     <span class="ag-tx"><b>${esc(it.title)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${icon('right')}</button>`;
 }
@@ -134,7 +137,7 @@ export function render(ctx) {
   for (let i = 0; i < weeks * 7; i++) { const d = addDays(start, i); cells.push(cell(d, byDay.get(d) || [], ctx)); }
 
   const monthItems = items.filter(i => i.date.slice(0, 7) === st.month);
-  const cnt = k => (k === 'leave' ? monthTotal(st.month) : monthItems.filter(i => i.src === k && !i.done).length);
+  const cnt = k => (k === 'leave' ? monthTotal(st.month) : monthItems.filter(i => i.src === k && !i.done && (!i.trip || i.first || i.date === first)).length);
   const legend = Object.entries(SRC).map(([k, [l, fg]]) => `<button type="button" class="chip lg" data-act="src" data-v="${k}" aria-pressed="${!st.hide.has(k)}"><i style="background:${fg}"${k === 'leave' ? ' class="sw-lv"' : ''}></i>${l}${cnt(k) ? ` <span class="n">${fmtN(cnt(k))}</span>` : ''}</button>`).join('');
 
   // the selected day
@@ -217,7 +220,8 @@ function openAddChooser() {
     <button type="button" class="opt" data-s="o" data-v="func"><span class="opt-l"><span class="tile t-rose">${icon('gift')}</span>Function</span><small>wedding, reception</small></button>
     <button type="button" class="opt" data-s="o" data-v="leave"><span class="opt-l"><span class="tile t-slate">${icon('palm')}</span>Leave</span><small>full or half day</small></button>
     <button type="button" class="opt" data-s="o" data-v="holiday"><span class="opt-l"><span class="tile t-red">${icon('flag')}</span>Holiday</span><small>office closed</small></button>
-    <button type="button" class="opt" data-s="o" data-v="visit"><span class="opt-l"><span class="tile t-teal">${icon('pin')}</span>Branch visit</span><small>goes into claims</small></button>
+    <button type="button" class="opt" data-s="o" data-v="visit"><span class="opt-l"><span class="tile t-teal">${icon('pin')}</span>Local visit</span><small>goes into claims</small></button>
+    <button type="button" class="opt" data-s="o" data-v="trip"><span class="opt-l"><span class="tile t-amber">${icon('plane')}</span>Outstation trip</span><small>flight, cab, hotel, food</small></button>
     <button type="button" class="opt" data-s="o" data-v="work"><span class="opt-l"><span class="tile t-violet">${icon('team')}</span>Work for the team</span><small>due this day</small></button>
   </div>`;
   openSheet(html, {
@@ -231,6 +235,7 @@ function openAddChooser() {
         if (v === 'leave') openLeaveSheet(null, { date: d });
         if (v === 'holiday') openHolidaySheet(null, { date: d });
         if (v === 'visit') openVisitSheet(null, { date: d });
+        if (v === 'trip') openTripSheet(null, { date: d });
         if (v === 'work') openWorkSheet(null, { due_date: d });
       }));
     }
@@ -265,7 +270,7 @@ export const actions = {
       renewal: () => (el.dataset.doc ? openDocument(id) : openFacility(id)),
       compliance: () => { showMonth(el.dataset.d.slice(0, 7)); location.hash = '#/facilities/compliance'; },
       emi: () => openLoan(id),
-      visit: () => openVisitSheet(id),
+      visit: () => { if (el.dataset.trip) location.hash = `#/claims/trip/${id}`; else openVisitSheet(id); },
       points: () => { location.hash = id ? `#/points/${id}` : '#/points'; }
     }[el.dataset.src] || (() => {}))();
   }

@@ -38,7 +38,7 @@ export function openTaskSheet(id, defaults = {}) {
     <p class="ferr" data-s="err" role="alert" hidden></p>
     <div class="sh-acts">
       ${t ? `<button type="button" class="btn danger" data-s="delete">${icon('trash')}Delete</button>` : ''}
-      ${t && t.link && t.link.kind === 'claim' ? `<button type="button" class="btn" data-s="claim">${icon('receipt')}Open claim</button>` : ''}
+      ${t && t.link && (t.link.kind === 'claim' || t.link.kind === 'trip') ? `<button type="button" class="btn" data-s="claim">${icon('receipt')}Open claim</button>` : ''}
       <span class="sp"></span>
       <button type="button" class="btn" data-s="close">Cancel</button>
       <button type="submit" class="btn primary">${t ? 'Save' : 'Add task'}</button>
@@ -99,9 +99,10 @@ export function openTaskSheet(id, defaults = {}) {
       });
       const oc = el.querySelector('[data-s="claim"]');
       if (oc) oc.addEventListener('click', () => {
-        showClaimMonth(t.link.month);
+        const trip = t.link.kind === 'trip';
+        if (!trip) showClaimMonth(t.link.month);
         // close first; once the sheet's history step is undone, go to the claims screen
-        window.addEventListener('popstate', () => { location.hash = '#/claims'; }, { once: true });
+        window.addEventListener('popstate', () => { location.hash = trip ? `#/claims/trip/${t.link.id}` : '#/claims'; }, { once: true });
         closeSheet();
       });
 

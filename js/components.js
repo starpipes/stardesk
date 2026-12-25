@@ -21,6 +21,9 @@ function rightCol(t, mode, late) {
 // The claims screen fills this in: the line under the monthly claim to-do ("Claims · ₹690 · 2 visits").
 let claimInfo = () => 'Claims';
 export const setClaimInfo = f => { claimInfo = f; };
+// The same for the to-do of an outstation trip ("Claims · ₹2,980 · 5 expenses").
+let tripInfo = () => 'Claims';
+export const setTripInfo = f => { tripInfo = f; };
 
 // One task. mode: 'plan' or 'time' (time on the right), 'date' (date on the right), 'none'.
 export function taskRow(t, { mode = 'date', today } = {}) {
@@ -28,11 +31,11 @@ export function taskRow(t, { mode = 'date', today } = {}) {
   const late = isOverdue(t, today);
   const team = sourceOf(t) === 'team';
   const kind = t.link && t.link.kind;
-  const pfd = kind === 'point', claim = kind === 'claim';
+  const pfd = kind === 'point', trip = kind === 'trip', claim = kind === 'claim' || trip;
   const high = t.priority === 'high';
   const meta = [];
   if (team) meta.push('From Team work');
-  if (claim) meta.push(claimInfo(t.link.month));
+  if (claim) meta.push(trip ? tripInfo(t.link.id) : claimInfo(t.link.month));
   if (t.category && !team) meta.push(t.category);
   if (t.notes) { const n = t.notes.split('\n')[0]; meta.push(n.length > 70 ? n.slice(0, 68) + '…' : n); }
   const inlParts = [];
@@ -43,7 +46,7 @@ export function taskRow(t, { mode = 'date', today } = {}) {
   const pills = [];
   if (t.remind_at && !done) pills.push(`<span class="pl pl-rem">${icon('bell')}${esc(reminderLabel(t))}</span>`);
   if (t.repeat && t.repeat !== 'none') pills.push(`<span class="pl pl-rep">${icon('repeat')}${esc(REPEAT[t.repeat])}</span>`);
-  const go = claim && !done ? `<button type="button" class="tgo" data-act="openClaim" data-m="${esc(t.link.month)}">${icon('receipt')}Open claim</button>` : '';
+  const go = claim && !done ? `<button type="button" class="tgo" data-act="openClaim" ${trip ? `data-trip="${esc(t.link.id)}"` : `data-m="${esc(t.link.month)}"`}>${icon('receipt')}Open claim</button>` : '';
   const tags = `${go}${team ? '<span class="tag team">Team</span>' : ''}${pfd ? '<span class="tag pts">PFD</span>' : ''}${claim ? '<span class="tag clm">Claim</span>' : ''}${high && !done ? '<span class="tag high">High</span>' : ''}`;
   const title = esc(t.title);
   return `<div class="trow${done ? ' is-done' : ''}"><div class="sw"><div class="sw-bg" aria-hidden="true"><span class="sw-l">${icon('check')}${done ? 'Not done' : 'Done'}</span><span class="sw-r">Remind later${icon('clock')}</span></div><div class="sw-card" data-swipe="${t.id}"><button type="button" class="chk${high ? ' p-high' : ''}${late && !done ? ' late' : ''}" data-act="toggle" data-id="${t.id}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${title}"><span>${icon('check')}</span></button><button type="button" class="tb" data-act="edit" data-id="${t.id}"><span class="tt">${title}</span>${meta.length || inl ? `<span class="tm">${inl}${esc(meta.join(' · '))}</span>` : ''}${pills.length ? `<span class="pills">${pills.join('')}</span>` : ''}</button>${tags}${rightCol(t, mode, late)}<button type="button" class="snz" data-act="snooze" data-id="${t.id}" aria-label="Remind me later: ${title}" title="Remind me later">${icon('clock')}</button></div></div></div>`;

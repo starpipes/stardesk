@@ -28,6 +28,8 @@ import * as Claims from './views/claims.js';
 import { toggleDue, showMonth } from './views/compliance.js';
 import { seedHolidays } from './holidays.js';
 import { openDocument } from './views/documents.js';
+import { savePastPlaces } from './places.js';
+import { syncTripTodos } from './trips.js';
 
 const ROUTES = {
   today: { view: Today, label: 'Home', icon: 'home' },
@@ -174,6 +176,15 @@ function onRoute() {
   }
   // app icon shortcuts: #/tasks/new, #/points/new, #/claims/new open the add form on that screen
   const NEW = { tasks: () => openTaskSheet(null), points: () => Points.actions.newPoint(), claims: () => Claims.actions.newVisit() };
+  // Add expense, from the app icon, opens over the trips list
+  if (parts[0] === 'claims' && parts[1] === 'expense') {
+    if (isSheetOpen()) closeSheet({ fromHistory: true });
+    history.replaceState(null, '', '#/claims/trips');
+    route = 'claims'; params = ['trips'];
+    render(true);
+    if (!Gate.needed()) Claims.actions.newExpense();
+    return;
+  }
   if (parts[1] === 'new' && NEW[parts[0]]) {
     if (isSheetOpen()) closeSheet({ fromHistory: true });
     history.replaceState(null, '', `#/${parts[0]}`);
@@ -196,7 +207,7 @@ function onRoute() {
 const GLOBAL = {
   toggle: el => toggleTask(el.dataset.id),
   edit: el => openTask(el.dataset.id),
-  openClaim: el => { Claims.showMonth(el.dataset.m); if (route === 'claims') return true; location.hash = '#/claims'; },
+  openClaim: el => { if (el.dataset.trip) { location.hash = `#/claims/trip/${el.dataset.trip}`; return; } Claims.showMonth(el.dataset.m); if (route === 'claims') return true; location.hash = '#/claims'; },
   snooze: el => openSnoozeSheet(el.dataset.id),
   newTask: () => openTaskSheet(null, { due_date: route === 'today' ? Today.selectedDay() : todayYmd() }),
   theme: () => { Theme.toggle(); return true; },
@@ -297,7 +308,7 @@ store.subscribe(() => render());
 const keepReminders = () => {
   for (const f of [syncPointDays, syncComplianceReminders, syncDocReminders]) { try { f(); } catch (e) { console.warn(e); } }
   // the claim to-do waits for the cloud copy, so a new device does not make one already done elsewhere
-  if (remDay) { try { Claims.syncClaimTodo(); } catch (e) { console.warn(e); } }
+  if (remDay) for (const f of [Claims.syncClaimTodo, syncTripTodos, savePastPlaces]) { try { f(); } catch (e) { console.warn(e); } }
 };
 let pdTimer = null;
 store.subscribe(src => { if (src !== 'local') return; clearTimeout(pdTimer); pdTimer = setTimeout(keepReminders, 400); });

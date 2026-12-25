@@ -106,7 +106,7 @@ export function render(ctx) {
   // side: what each tag means, and the next few days
   const until = addDays(today, 7);
   const soon = [];
-  for (const t of open) if (t.due_date && t.due_date > today && t.due_date <= until) soon.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : t.link && t.link.kind === 'claim' ? 't' : t.link && t.link.kind === 'point' ? 'p' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
+  for (const t of open) if (t.due_date && t.due_date > today && t.due_date <= until) soon.push({ d: t.due_date, hm: t.due_time || '99:99', html: `<button type="button" class="cu" data-act="edit" data-id="${t.id}"><i class="${t.priority === 'high' ? 'h' : sourceOf(t) === 'team' ? 'b' : t.link && (t.link.kind === 'claim' || t.link.kind === 'trip') ? 't' : t.link && t.link.kind === 'point' ? 'p' : ''}"></i><span class="t">${esc(t.title)}</span>${t.priority === 'high' ? '<span class="hi">HIGH</span>' : ''}</button>` });
   for (const d of pdays) if (d.date > today && d.date <= until) soon.push({ d: d.date, hm: '10:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">PFD with ${esc(namesLabel(d.people))} · ${d.count}</span></a>` });
   soon.sort((a, b) => a.d.localeCompare(b.d) || a.hm.localeCompare(b.hm));
   let soonHtml = '', lastD = '';

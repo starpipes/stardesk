@@ -17,6 +17,7 @@
   "shortcuts": [
     { "name": "Add a task", "short_name": "Add task", "url": "./#/tasks/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Add PFD", "short_name": "Add PFD", "url": "./#/points/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Add a branch visit", "short_name": "Add visit", "url": "./#/claims/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Add a branch visit", "short_name": "Add visit", "url": "./#/claims/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Add an expense", "short_name": "Add expense", "url": "./#/claims/expense", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

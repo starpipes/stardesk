@@ -17,6 +17,15 @@ export function leaveDays(l, hol = holMap()) {
   }
   return { days, skipped };
 }
+// The first working day on or after d: not a Sunday or a holiday (Saturday is a working day),
+// and with leaves: true, not a day of full-day leave either.
+export function workingDayFrom(d, leaves = false) {
+  const hol = holMap();
+  const off = leaves ? leaveOn(d, addDays(d, 60)) : new Map();
+  let x = d;
+  for (let i = 0; i < 60 && (dowOf(x) === 0 || hol.has(x) || (off.has(x) && !off.get(x).half)); i++) x = addDays(x, 1);
+  return x;
+}
 const per = l => (l.half ? 0.5 : 1);
 export const leaveTotal = (l, hol = holMap()) => leaveDays(l, hol).days.length * per(l);
 

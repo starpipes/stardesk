@@ -1,6 +1,6 @@
 ﻿// Star Desk service worker: lets the app open offline, and shows reminders.
 // Change VERSION whenever any app file changes, so devices pick up the update.
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const CACHE = `stardesk-${VERSION}`;
 const RUNTIME = 'stardesk-runtime';
 const SHELL = [
@@ -9,9 +9,11 @@ const SHELL = [
   'js/components.js', 'js/swipe.js', 'js/actions.js', 'js/sheets.js', 'js/reminders.js',
   'js/money.js', 'js/links.js', 'js/people.js', 'js/files.js', 'js/xlsx.js', 'js/theme.js', 'js/pointsdata.js', 'js/picker.js', 'js/cats.js', 'js/signin.js',
   'js/compliance.js', 'js/documents.js', 'js/leaves.js', 'js/holidays.js',
+  'js/places.js', 'js/forms.js', 'js/trips.js', 'js/excel.js', 'js/worklist.js',
   'js/views/today.js', 'js/views/tasks.js', 'js/views/more.js',
   'js/views/team.js', 'js/views/calendar.js', 'js/views/points.js', 'js/views/facilities.js', 'js/views/loans.js', 'js/views/claims.js',
   'js/views/compliance.js', 'js/views/documents.js',
+  'js/views/visit.js', 'js/views/trips.js', 'js/views/placeset.js', 'js/views/sendwork.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/badge-96.png', 'icons/apple-touch-icon.png', 'icons/star.svg', 'icons/logo.png', 'icons/favicon-32.png'
 ];
 const DEV = ['localhost', '127.0.0.1'].includes(self.location.hostname);

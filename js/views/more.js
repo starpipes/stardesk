@@ -13,7 +13,9 @@ import { pageHead, syncInfo, empty } from '../components.js';
 import { GROUPS, avatar, listPeople, openPersonSheet, nameRank } from '../people.js';
 import { fmtShort } from '../money.js';
 import { renewalsDue } from './facilities.js';
-import { getCfg, saveCfg, openPlaceSheet, placeList } from './claims.js';
+import { getCfg, saveCfg, placeList, localPlaces } from '../places.js';
+import { placesCards, placeActions } from './placeset.js';
+import { emailCards, emailSub, mailActions, mailSubmit } from './sendwork.js';
 import { holidaysBetween, openHolidaySheet, openImportSheet } from './calendar.js';
 import { me, saveMe, listCats, saveCats, addCat, renameCat, removeCat, usage, colorPair, COLORS } from '../cats.js';
 import * as Theme from '../theme.js';
@@ -25,6 +27,7 @@ const CNAME = { blu: 'Blue', pur: 'Purple', teal: 'Teal', amb: 'Amber', rose: 'R
 const SECTIONS = [
   ['profile', 'Profile', 'user', 't-or'],
   ['people', 'People', 'team', 't-violet'],
+  ['email', 'Email', 'mail', 't-blue'],
   ['categories', 'Categories', 'tag', 't-teal'],
   ['claims', 'Claims', 'receipt', 't-rose'],
   ['holidays', 'Holidays', 'flag', 't-amber'],
@@ -38,8 +41,9 @@ function secSub(k, ctx) {
   switch (k) {
     case 'profile': return `${m.name} · ${m.title}`;
     case 'people': { const n = listPeople().length; return n ? `${plural(n, 'person').replace('persons', 'people')} · team, management, auditors` : 'Team, management, auditors'; }
+    case 'email': return emailSub();
     case 'categories': return `${plural(listCats().length, 'category').replace('categorys', 'categories')} · To do and Team work`;
-    case 'claims': return `${placeList().length} places · rates and form details`;
+    case 'claims': return `${placeList().length} branches, ${plural(localPlaces().length, 'local place')} · rates, km and form details`;
     case 'holidays': { const y = todayYmd().slice(0, 4); const n = holidaysBetween(`${y}-01-01`, `${y}-12-31`).length; return n ? `${n} in ${y}` : 'Company holiday list'; }
     case 'look': return { dark: 'Dark', light: 'Light', auto: 'Match device' }[Theme.choice()] || 'Dark';
     case 'reminders': return { granted: 'On for this device', denied: 'Blocked on this device', default: 'Off for this device', unsupported: 'Inside the app only' }[reminders.permission()];
@@ -130,14 +134,14 @@ function peopleSec(ctx) {
     ? empty('No one added yet', 'Add your team, management and auditors once. They are used in Team work and PFD.', `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add a person</button>`)
     : !shown.length ? empty('No one matches', 'Try another name.')
     : `<div class="ptable-wrap hide-phone"><table class="ptable">
-        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Group</th><th scope="col">Email, for Meet invites</th><th scope="col"><span class="vh">Edit</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Group</th><th scope="col">Email</th><th scope="col"><span class="vh">Edit</span></th></tr></thead>
         <tbody>${shown.map(p => `<tr><th scope="row"><span class="pt-n">${avatar(p, 'sm')}<b>${esc(p.name)}</b></span></th><td>${esc(p.role || '')}</td><td><span class="gtag">${esc(GROUPS[p.group] || 'Others')}</span></td><td>${emailCell(p)}</td><td class="r"><button type="button" class="ibtn sm" data-act="editPerson" data-id="${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit">${icon('pencil')}</button></td></tr>`).join('')}</tbody>
       </table></div>
-      <div class="plist hide-desk">${shown.map(p => `<button type="button" class="pcard" data-act="editPerson" data-id="${p.id}">${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b><small>${esc([p.role, GROUPS[p.group]].filter(Boolean).join(' · '))}</small><small class="${p.email ? '' : 'soon'}">${p.email ? esc(p.email) : '+ Add email for Meet invites'}</small></span>${icon('pencil')}</button>`).join('')}</div>`;
+      <div class="plist hide-desk">${shown.map(p => `<button type="button" class="pcard" data-act="editPerson" data-id="${p.id}">${avatar(p, 'lg')}<span class="pc-tx"><b>${esc(p.name)}</b><small>${esc([p.role, GROUPS[p.group]].filter(Boolean).join(' · '))}</small><small class="${p.email ? '' : 'soon'}">${p.email ? esc(p.email) : '+ Add email'}</small></span>${icon('pencil')}</button>`).join('')}</div>`;
   return `${secHead('People', all.length, `<button type="button" class="btn sm primary" data-act="addPerson">${icon('plus')}Add person</button>`)}
     ${tools}
     <div style="margin-top:14px">${body}</div>
-    <p class="hint" style="margin-top:12px">An email lets PFD send a Google Calendar invite with a Meet link. People are used in Team work and PFD.</p>`;
+    <p class="hint" style="margin-top:12px">The email is used for Google Meet invites from PFD and for work lists from Team work.</p>`;
 }
 
 function catsSec() {
@@ -155,7 +159,6 @@ function catsSec() {
 
 function claimsSec() {
   const cfg = getCfg();
-  const places = placeList(cfg);
   return `${secHead('Claims')}
     <form class="card tf" data-form="claimcfg" novalidate>
       <h3>Form details</h3>
@@ -173,11 +176,7 @@ function claimsSec() {
       <p class="ferr" data-s="cerr" role="alert" hidden></p>
       <div class="acts-l" style="margin-top:0"><button type="submit" class="btn primary">Save form details and rates</button></div>
     </form>
-    <div class="card" style="margin-top:16px">
-      <div class="sh"><h3>Places</h3><button type="button" class="btn sm" data-act="addPlace">${icon('plus')}Add place</button></div>
-      <p class="hint" style="margin-top:6px">Fixed charge for a round trip from head office. The app shows the full name; the short code is used only on the printed TE-01 form.</p>
-      <div class="plc">${places.map(p => `<button type="button" class="plc-r" data-act="editPlace" data-v="${esc(p.code)}"><span class="plc-t"><b>${esc(p.name || p.code)}</b><small>Car ₹${esc(p.car)} · Two wheeler ₹${esc(p.tw)}</small></span><span class="plc-c"><small>on form</small><b>${esc(p.code)}</b></span>${icon('right')}</button>`).join('')}</div>
-    </div>
+    ${placesCards()}
     <div class="note">${icon('info')}<span>Visits already saved keep the amount worked out when they were added.</span></div>`;
 }
 
@@ -207,6 +206,7 @@ function section(k, ctx) {
   switch (k) {
     case 'profile': return profileSec(ctx);
     case 'people': return peopleSec(ctx);
+    case 'email': return `${secHead('Email')}${emailCards()}`;
     case 'categories': return catsSec();
     case 'claims': return claimsSec();
     case 'holidays': return holidaysSec(ctx);
@@ -267,7 +267,7 @@ export function render(ctx) {
       <a class="mod" href="#/calendar"><span class="tile t-green">${icon('calendar')}</span>Calendar<small>Holidays, events, due dates</small></a>
       <a class="mod" href="#/facilities"><span class="tile t-rose">${icon('bank')}</span>Finance<small>${esc(facSummary(ctx.today))}</small></a>
       <a class="mod" href="#/loans"><span class="tile t-amber">${icon('trend')}</span>Term loans<small>${esc(store.list('loan').filter(l => !l.closed).length ? store.list('loan').filter(l => !l.closed).length + ' active' : 'Outstanding & EMIs')}</small></a>
-      <a class="mod" href="#/claims"><span class="tile t-teal">${icon('receipt')}</span>Visits &amp; claims<small>TE-01 claims</small></a>
+      <a class="mod" href="#/claims"><span class="tile t-teal">${icon('receipt')}</span>Visits &amp; claims<small>Local visits and trips</small></a>
       <a class="mod" href="#/facilities/compliance"><span class="tile t-blue">${icon('flag')}</span>Compliance<small>${esc(compSub(ctx.today))}</small></a>
       <a class="mod" href="#/facilities/docs"><span class="tile t-violet">${icon('file')}</span>Documents<small>${esc(docSub(ctx.today))}</small></a>
     </div>
@@ -333,8 +333,8 @@ export const actions = {
   editPerson(el) { openPersonSheet(el.dataset.id, { focus: el.dataset.f === 'email' ? 'email' : null }); },
   newColor() { st.newColor++; return true; },
   editCat(el) { openCatSheet(el.dataset.v); },
-  addPlace() { openPlaceSheet(null); },
-  editPlace(el) { openPlaceSheet(el.dataset.v); },
+  ...placeActions,
+  ...mailActions,
   hy(el, e, ctx) { st.hy = (st.hy || +ctx.today.slice(0, 4)) + +el.dataset.n; return true; },
   addHol(el, e, ctx) { const y = st.hy || +ctx.today.slice(0, 4); const t = todayYmd(); openHolidaySheet(null, { date: t.slice(0, 4) === String(y) ? t : `${y}-01-01` }); },
   importHol(el, e, ctx) { openImportSheet(null, st.hy || +ctx.today.slice(0, 4)); },
@@ -386,6 +386,7 @@ export function onSubmit(e, ctx) {
   const form = e.target;
   const f = form.elements;
   const kind = form.dataset.form;
+  if (kind === 'mail') { mailSubmit(form); return; }
   if (kind === 'profile') {
     const name = f.name.value.trim();
     if (!name) { toast('Type your name'); f.name.focus(); return; }

@@ -101,7 +101,8 @@ export function applyRemote(rows) {
 
 // ---------- backup ----------
 export function exportData() {
-  const records = Object.values(db.records).map(({ _dirty, ...r }) => r);
+  // the email connection holds a private key, so it stays out of the file
+  const records = Object.values(db.records).filter(r => r.kind !== 'mailcfg').map(({ _dirty, ...r }) => r);
   return JSON.stringify({ app: 'stardesk', version: 1, exported_at: stamp(), records }, null, 2);
 }
 export function importData(text) {
