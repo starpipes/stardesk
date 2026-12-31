@@ -202,7 +202,7 @@ ${para('Please write your update in the yellow column of the attached file and r
   return { subject, html, text };
 }
 
-// ---------- the user's own email script ----------
+// ---------- the user's own Google script: it sends email and reads the calendar (gcal.js) ----------
 const CFG_ID = 'c1a10d04-0000-4000-8000-000000000001';
 export const mailCfg = () => store.get(CFG_ID) || {};
 export const mailReady = () => { const c = mailCfg(); return !!(c.url && c.token); };
@@ -215,7 +215,8 @@ function mailKey() {
 }
 export const SCRIPT_URL = /^https:\/\/script\.google\.com\/(a\/)?macros\/([\w.-]+\/)?s\/[\w-]+\/exec$/;
 
-export const scriptText = () => `// Star Desk email. It sends the work lists you send from Star Desk, from this Google account.
+export const scriptText = () => `// Star Desk. It sends the work lists you send from Star Desk, and shows your calendar in Star Desk.
+// It works from this Google account. It never adds, changes or deletes anything in your calendar.
 // KEY is private: only your Star Desk knows it. Do not share this script.
 const KEY = '${mailKey()}';
 const COMPANY_ONLY = true; // change to false to also send to addresses outside your company
@@ -226,6 +227,10 @@ function doPost(e) {
     if (d.key !== KEY) return answer({ ok: false, error: 'key' });
     const from = Session.getEffectiveUser().getEmail();
     if (d.ping) return answer({ ok: true, from: from });
+    if (d.events) {
+      if (typeof Calendar === 'undefined') return answer({ ok: false, error: 'service' });
+      return answer({ ok: true, events: readCalendar(String(d.events.min), String(d.events.max)) });
+    }
     const to = String(d.to || '').trim();
     if (!/^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/.test(to)) return answer({ ok: false, error: 'address' });
     const domain = a => a.split('@').pop().toLowerCase();
@@ -239,37 +244,72 @@ function doPost(e) {
   }
 }
 
+// Reads the events of your main calendar between two dates. Meetings you declined are left out.
+function readCalendar(min, max) {
+  const out = [];
+  let page = '';
+  do {
+    const ask = { timeMin: min, timeMax: max, singleEvents: true, orderBy: 'startTime', maxResults: 2500 };
+    if (page) ask.pageToken = page;
+    const r = Calendar.Events.list('primary', ask);
+    (r.items || []).forEach(v => {
+      const people = (v.attendees || []).filter(a => !a.resource);
+      const me = people.filter(a => a.self)[0] || {};
+      const others = people.filter(a => !a.self);
+      if (v.status === 'cancelled' || me.responseStatus === 'declined') return;
+      if (v.eventType === 'workingLocation' || v.eventType === 'birthday') return;
+      const video = ((v.conferenceData || {}).entryPoints || []).filter(p => p.entryPointType === 'video')[0] || {};
+      const by = v.organizer && !v.organizer.self ? v.organizer : {};
+      out.push({
+        id: v.id, title: v.summary || '', type: v.eventType || '', link: v.htmlLink || '',
+        allDay: !!v.start.date, start: v.start.date || v.start.dateTime, end: v.end.date || v.end.dateTime,
+        place: v.location || '', notes: String(v.description || '').slice(0, 1500), join: v.hangoutLink || video.uri || '',
+        by: by.displayName || by.email || '', reply: me.responseStatus || '',
+        count: others.length, guests: others.slice(0, 20).map(a => a.displayName || a.email || '')
+      });
+    });
+    page = r.nextPageToken;
+  } while (page);
+  return out;
+}
+
 function answer(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 `;
 
+// what to do after changing the script, so that its address stays the same
+const AGAIN = 'Then choose Deploy, Manage deployments, the pencil, New version, and Deploy.';
 const WHY = {
-  key: 'The script has a different key. In Settings, Email, copy the script again and paste it over the old one.',
+  key: 'The script has a different key. In Settings, Email and Google Calendar, copy the script again and paste it over the old one.',
+  service: `The script is missing one step. Open it, press + next to Services, choose Google Calendar API and press Add. ${AGAIN}`,
   address: 'That email address does not look right.',
   outside: 'That address is outside your company, so the script did not send it. Use Share or Download for this person.'
 };
-async function call(url, token, payload) {
-  if (navigator.onLine === false) throw new Error('You are offline. Nothing was sent.');
+export async function callScript(url, token, payload) {
+  const sending = !payload.ping && !payload.events;
+  if (navigator.onLine === false) throw new Error(`You are offline.${sending ? ' Nothing was sent.' : ''}`);
   let res;
   // text/plain keeps this a simple request, which is what Google's web apps accept
-  try { res = await fetch(url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...payload, key: token }) }); }
-  catch { throw new Error(payload.ping ? 'No answer from the script. Check that “Who has access” is set to Anyone.' : 'No answer from the script. Look in your Sent folder before you send again.'); }
+  try { res = await fetch(url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...payload, key: token }), ...(sending ? {} : { signal: AbortSignal.timeout(45000) }) }); }
+  catch { throw new Error(sending ? 'No answer from the script. Look in your Sent folder before you send again.' : payload.ping ? 'No answer from the script. Check that “Who has access” is set to Anyone.' : 'No answer from Google. Check the internet and try again.'); }
   let out = null;
   try { out = JSON.parse(await res.text()); } catch { /* not our script's answer */ }
   if (!out) throw new Error('That address did not answer as the Star Desk script. Check that you pasted the web app address.');
-  if (!out.ok) throw new Error(WHY[out.error] || `Google did not send it: ${out.error}`);
+  // a script from before the calendar was added takes the question for an email without an address
+  if (payload.events && out.error === 'address') throw new Error(`Your script is from before the calendar was added. Copy the script again and paste it over the old one. Press + next to Services, choose Google Calendar API and press Add. ${AGAIN}`);
+  if (!out.ok) throw new Error(WHY[out.error] || (payload.events ? `Google could not read the calendar: ${out.error}` : `Google did not send it: ${out.error}`));
   return out;
 }
 // Tries the pasted address first and saves it only when the script answers.
 export async function connectMail(url) {
-  const out = await call(url, mailKey(), { ping: true });
+  const out = await callScript(url, mailKey(), { ping: true });
   saveMailCfg({ url, from: out.from || null });
   return out.from || '';
 }
 export async function sendTest() {
   const c = mailCfg(), m = me();
-  await call(c.url, c.token, { to: c.from, name: m.name, subject: 'Star Desk test email', text: 'Email from Star Desk is working. You can now send work lists from Team work.', html: '<p style="font-family:Arial,sans-serif;font-size:15px">Email from Star Desk is working. You can now send work lists from Team work.</p>' });
+  await callScript(c.url, c.token, { to: c.from, name: m.name, subject: 'Star Desk test email', text: 'Email from Star Desk is working. You can now send work lists from Team work.', html: '<p style="font-family:Arial,sans-serif;font-size:15px">Email from Star Desk is working. You can now send work lists from Team work.</p>' });
 }
 
 function toBase64(buffer) {
@@ -281,6 +321,6 @@ function toBase64(buffer) {
 export async function sendWorkList(p) {
   const today = todayYmd(), c = mailCfg(), mail = buildEmail(p, today);
   const data = toBase64(await buildWorkList(p, today));
-  await call(c.url, c.token, { to: p.email, name: me().name, ...mail, file: { name: listFileName(p, today), data } });
+  await callScript(c.url, c.token, { to: p.email, name: me().name, ...mail, file: { name: listFileName(p, today), data } });
   store.update(p.id, { mailed_at: new Date().toISOString() });
 }

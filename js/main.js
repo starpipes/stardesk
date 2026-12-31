@@ -30,6 +30,8 @@ import { seedHolidays } from './holidays.js';
 import { openDocument } from './views/documents.js';
 import { savePastPlaces } from './places.js';
 import { syncTripTodos } from './trips.js';
+import * as Google from './gcal.js';
+import { openGoogle } from './views/gcal.js';
 
 const ROUTES = {
   today: { view: Today, label: 'Home', icon: 'home' },
@@ -214,7 +216,10 @@ const GLOBAL = {
   goto: el => { location.hash = el.dataset.href; },
   compDone: el => toggleDue(el),
   openComp: el => { showMonth(el.dataset.due.slice(0, 7)); location.hash = '#/facilities/compliance'; },
-  openDocRec: el => openDocument(el.dataset.id)
+  openDocRec: el => openDocument(el.dataset.id),
+  openG: el => openGoogle(el.dataset.id),
+  gNow: () => { Google.refresh(true); },
+  gSetup: () => { location.hash = '#/more/email'; }
 };
 
 document.addEventListener('click', e => {
@@ -299,6 +304,7 @@ if ('serviceWorker' in navigator) {
 // ---------- start ----------
 Theme.apply();
 store.load();
+Google.load();
 seedIfNeeded();
 seedCompliance();
 store.subscribe(() => render());
@@ -320,6 +326,14 @@ const dailyReminders = () => {
 };
 sync.onChange(() => { if (sync.getState().status === 'synced') dailyReminders(); render(); });
 setTimeout(() => { if (sync.getState().status !== 'syncing') dailyReminders(); }, 15000);
+// Google Calendar: read again when the app opens or comes back, and every 10 minutes while it is open
+const readGoogle = () => { if (document.visibilityState === 'visible' && !Gate.needed()) Google.refresh(); };
+Google.onChange(() => render());
+store.subscribe(src => { if (src === 'remote') readGoogle(); });
+window.addEventListener('online', readGoogle);
+document.addEventListener('visibilitychange', readGoogle);
+setInterval(readGoogle, 600000);
+setTimeout(readGoogle, 1500);
 WIDE.addEventListener('change', () => render());
 window.addEventListener('hashchange', onRoute);
 window.addEventListener('pagehide', () => store.flush());
