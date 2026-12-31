@@ -27,7 +27,7 @@ const CNAME = { blu: 'Blue', pur: 'Purple', teal: 'Teal', amb: 'Amber', rose: 'R
 const SECTIONS = [
   ['profile', 'Profile', 'user', 't-or'],
   ['people', 'People', 'team', 't-violet'],
-  ['email', 'Email', 'mail', 't-blue'],
+  ['email', 'Email and Google Calendar', 'mail', 't-blue'],
   ['categories', 'Categories', 'tag', 't-teal'],
   ['claims', 'Claims', 'receipt', 't-rose'],
   ['holidays', 'Holidays', 'flag', 't-amber'],
@@ -206,7 +206,7 @@ function section(k, ctx) {
   switch (k) {
     case 'profile': return profileSec(ctx);
     case 'people': return peopleSec(ctx);
-    case 'email': return `${secHead('Email')}${emailCards()}`;
+    case 'email': return `${secHead('Email and Google Calendar')}${emailCards()}`;
     case 'categories': return catsSec();
     case 'claims': return claimsSec();
     case 'holidays': return holidaysSec(ctx);

@@ -15,6 +15,8 @@ import { me } from '../cats.js';
 import { openWork, isLate } from './team.js';
 import { renewalsBetween } from './facilities.js';
 import { openEventSheet, showDay } from './calendar.js';
+import { eventsBetween } from '../gcal.js';
+import { googleRow } from './gcal.js';
 
 const st = { sel: null, qa: '' };
 
@@ -52,12 +54,15 @@ export function render(ctx) {
   const cOpenOn = d => cWeek.filter(x => x.date === d && !x.done);
   const cToday = cOpenOn(today);
 
+  const gToday = eventsBetween(today, today);
+
   // ---- greeting ----
   const todoCount = openToday.length + (pToday ? 1 : 0) + cToday.length;
   const lateCount = overdue.length + pLate.length + cLate.length;
   let sub = `${shortDay(today)} ${MON_S[parseYmd(today).getMonth()].toUpperCase()}`;
   if (hols.has(today)) sub += ` · ${esc(hols.get(today).toUpperCase())}`;
-  sub += ` · ${todoCount ? `${todoCount} TO DO` : (todays.length ? 'ALL DONE' : 'NOTHING PLANNED')}`;
+  sub += ` · ${todoCount ? `${todoCount} TO DO` : (todays.length ? 'ALL DONE' : gToday.length ? 'NO TO-DOS' : 'NOTHING PLANNED')}`;
+  if (gToday.length) sub += ` · ${gToday.length} IN GOOGLE CALENDAR`;
   if (lateCount) sub += ` · <span class="red">${lateCount} OVERDUE</span>`;
 
   // ---- next up: the next timed thing today, else the first high one, else the first open one ----
@@ -79,31 +84,34 @@ export function render(ctx) {
       <div class="nacts"><button type="button" class="nbtn solid" data-act="toggle" data-id="${next.id}">DONE</button><button type="button" class="nbtn" data-act="snooze" data-id="${next.id}">LATER</button></div>
       <button type="button" class="nchk" data-act="toggle" data-id="${next.id}" aria-label="Mark done: ${esc(next.title)}">${icon('check')}</button>
     </section>`;
-  } else if (sel === today && !openToday.length && !lateCount && !cToday.length) {
+  } else if (sel === today && !openToday.length && !lateCount && !cToday.length && !gToday.length) {
     nextCard = `<section class="next calm" aria-label="Next up"><div class="tx"><div class="k">NEXT UP</div><span class="t">${todays.length ? 'All done for today' : 'Nothing planned'}</span><div class="m">Type in the box above to add something</div></div></section>`;
   }
 
   // ---- the week ----
   const ws = startOfWeek(sel);
   const days = [...Array(7)].map((_, i) => addDays(ws, i));
+  const gWeek = eventsBetween(ws, addDays(ws, 6));
   const week = days.map(d => {
     const ts = all.filter(t => t.due_date === d && !t.done).sort(timedFirst);
     const pd = pByDate.get(d);
     const cs = cOpenOn(d);
+    const gs = gWeek.filter(g => g.date === d);
     const dots = [];
     if (ts.some(t => t.priority === 'high')) dots.push('h');
     if (ts.some(t => sourceOf(t) === 'team')) dots.push('b');
     if (pd) dots.push('p');
     if (cs.length) dots.push('c');
+    if (gs.length) dots.push('m');
     if (ts.some(t => t.priority !== 'high' && sourceOf(t) !== 'team')) dots.push('t');
     const dd = parseYmd(d);
     const we = dd.getDay() === 0 || dd.getDay() === 6;
     const hol = hols.get(d);
-    const first = hol || (ts[0] ? ts[0].title : (pd ? `PFD · ${namesLabel(pd.people)}` : (cs[0] ? cs[0].rule.name : '')));
+    const first = hol || (ts[0] ? ts[0].title : (pd ? `PFD · ${namesLabel(pd.people)}` : (cs[0] ? cs[0].rule.name : (gs[0] ? gs[0].title : ''))));
     const n = ts.length + (pd ? 1 : 0) + cs.length;
-    const more = n - (hol ? 0 : 1);
+    const more = n + gs.length - (hol ? 0 : 1);
     const label = first ? `${first}${more > 0 ? ` +${more}` : ''}` : '';
-    return `<button type="button" class="day${d === today ? ' today' : ''}${we ? ' we' : ''}${hol ? ' hol' : ''}" data-act="day" data-d="${d}" aria-pressed="${d === sel}" aria-label="${fmtDate(d)}${d === today ? ', today' : ''}${hol ? `, ${esc(hol)}` : ''}: ${n ? plural(n, 'thing') + ' to do' : 'nothing open'}"><span class="dw">${DOW_S[dd.getDay()]}</span><span class="dn">${dd.getDate()}</span><span class="dots">${dots.map(c => `<i class="${c}"></i>`).join('')}</span><span class="dl">${esc(label)}</span></button>`;
+    return `<button type="button" class="day${d === today ? ' today' : ''}${we ? ' we' : ''}${hol ? ' hol' : ''}" data-act="day" data-d="${d}" aria-pressed="${d === sel}" aria-label="${fmtDate(d)}${d === today ? ', today' : ''}${hol ? `, ${esc(hol)}` : ''}: ${n ? plural(n, 'thing') + ' to do' : 'nothing open'}${gs.length ? `, ${gs.length} in Google Calendar` : ''}"><span class="dw">${DOW_S[dd.getDay()]}</span><span class="dn">${dd.getDate()}</span><span class="dots">${dots.map(c => `<i class="${c}"></i>`).join('')}</span><span class="dl">${esc(label)}</span></button>`;
   }).join('');
 
   // ---- the selected day's list, with a "now" line today ----
@@ -113,9 +121,10 @@ export function render(ctx) {
   if (pd) items.push({ hm: pd.remind ? '10:00' : '99:99', html: pointsRow(pd, { names: namesLabel(pd.people), href: pointsHref(pd) }) });
   const cDay = duesBetween(sel, sel);
   for (const c of cDay) items.push({ hm: '99:99', html: compRow(c) });
+  for (const g of gWeek) if (g.date === sel) items.push({ hm: g.time || '00:00', html: googleRow(g) });
   items.sort((a, b) => a.hm.localeCompare(b.hm));
   const rows = [];
-  let nowPlaced = sel !== today || !items.some(i => i.hm !== '99:99');
+  let nowPlaced = sel !== today || !items.some(i => i.hm !== '99:99' && i.hm !== '00:00');
   for (const i of items) {
     if (!nowPlaced && i.hm > nowHM) { rows.push(`<div class="now" aria-hidden="true"><i></i><b>NOW · ${esc(fmtTime(nowHM))}</b><span></span></div>`); nowPlaced = true; }
     rows.push(i.html);
@@ -153,6 +162,7 @@ export function render(ctx) {
   for (const d of pdays) if (d.date > today && d.date <= until) cu.push({ d: d.date, hm: '10:00', html: `<a class="cu" href="${pointsHref(d)}"><i class="p"></i><span class="t">PFD with ${esc(namesLabel(d.people))} · ${d.count}</span>${d.high ? '<span class="hi">HIGH</span>' : ''}</a>` });
   // events and functions you added (not the hidden reminder ones), and holidays
   for (const e of store.list('event')) if (!e.auto && e.date > today && e.date <= until) cu.push({ d: e.date, hm: e.time || '00:00', html: `<button type="button" class="cu" data-act="openEvent" data-id="${e.id}"><i class="${e.type === 'function' ? 'f' : 'g'}"></i><span class="t">${esc(e.title)}</span>${e.time ? `<span class="cu-r">${esc(fmtTime(e.time))}</span>` : ''}</button>` });
+  for (const g of eventsBetween(addDays(today, 1), until)) if (g.first) cu.push({ d: g.date, hm: g.time || '00:00', html: `<button type="button" class="cu" data-act="openG" data-id="${esc(g.id)}"><i class="m"></i><span class="t">${esc(g.title)}</span>${g.time ? `<span class="cu-r">${esc(fmtTime(g.time))}</span>` : ''}</button>` });
   for (const h of store.list('holiday')) if (h.date > today && h.date <= until) cu.push({ d: h.date, hm: '00:00', html: `<a class="cu" href="#/calendar" data-act="goCal" data-d="${h.date}"><i class="r"></i><span class="t">${esc(h.name)}</span><span class="cu-r">HOLIDAY</span></a>` });
   for (const c of cWeek) if (!c.done && c.date > today && c.date <= until) cu.push({ d: c.date, hm: '10:00', html: `<button type="button" class="cu" data-act="openComp" data-due="${c.date}"><i class="c"></i><span class="t">${esc(c.rule.name)} due</span></button>` });
   for (const x of expiriesBetween(addDays(today, 1), until)) cu.push({ d: x.date, hm: '10:01', html: `<button type="button" class="cu" data-act="openDocRec" data-id="${x.rec.id}"><i class="a"></i><span class="t">${esc(x.title)}</span></button>` });

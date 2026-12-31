@@ -5,6 +5,8 @@ import { todayYmd, ymd, dm } from '../dates.js';
 import { avatar, listPeople, byName, firstName } from '../people.js';
 import { loadExcelJS, saveFile, XLSX_TYPE } from '../excel.js';
 import { workFor, listFileName, buildWorkList, sendWorkList, mailReady, mailCfg, scriptText, connectMail, sendTest, disconnectMail, SCRIPT_URL } from '../worklist.js';
+import { refresh as readGoogle } from '../gcal.js';
+import { googleCard } from './gcal.js';
 
 const EMAIL = /^\S+@\S+\.\S+$/;
 const canShare = () => { try { return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.xlsx', { type: XLSX_TYPE })] }); } catch { return false; } };
@@ -105,24 +107,25 @@ export function openSendSheet(personId = null) {
   });
 }
 
-// ---------- Settings, Email ----------
-export function emailSub() { return mailReady() ? `On, from ${mailCfg().from || 'your work account'}` : 'Send work lists from the app'; }
+// ---------- Settings, Email and Google Calendar ----------
+export function emailSub() { return mailReady() ? `On, from ${mailCfg().from || 'your work account'}` : 'Show your meetings, send work lists'; }
 export function emailCards() {
   if (mailReady()) {
-    return `<div class="card"><div class="set-row"><div class="tile t-green">${icon('mail')}</div><div style="min-width:0"><h3>Email is on</h3><p>Work lists go from <b>${esc(mailCfg().from || 'your work account')}</b>. Replies come back to you.</p></div></div>
+    return `${googleCard()}<div class="card"><div class="set-row"><div class="tile t-green">${icon('mail')}</div><div style="min-width:0"><h3>Email is on</h3><p>Work lists go from <b>${esc(mailCfg().from || 'your work account')}</b>. Replies come back to you.</p></div></div>
       <div class="acts"><button type="button" class="btn primary" data-act="mailTest">${icon('mail')}Send me a test</button><button type="button" class="btn ghost" data-act="mailOff">Disconnect</button></div></div>
-      <div class="note">${icon('info')}<span>Send lists from Team work. This connection is kept in your private account and is left out of backup files.</span></div>`;
+      <div class="note">${icon('info')}<span>Star Desk only reads your calendar. The events stay on this device. This connection is kept in your private account and is left out of backup files.</span></div>`;
   }
   return `<div class="card">
-      <div class="set-row"><div class="tile t-blue">${icon('mail')}</div><div><h3>Send from your work account</h3><p>A one-time setup, about 5 minutes on the laptop. Star Desk never sees your password.</p></div></div>
+      <div class="set-row"><div class="tile t-blue">${icon('mail')}</div><div><h3>Connect your work account</h3><p>Shows your Google Calendar in Star Desk and sends work lists by email. A one-time setup, about 5 minutes on the laptop. Star Desk never sees your password.</p></div></div>
       <ol class="stp">
         <li><b>Copy the script</b><p>It is made for you, with a private key inside. Don’t share it.</p><button type="button" class="btn sm" data-act="mailCopy">${icon('copy')}Copy the script</button></li>
         <li><b>Paste it at script.google.com</b><p>Sign in with your work account and choose New project. Clear what is there, paste, and save.</p><a class="btn sm" href="https://script.google.com/home" target="_blank" rel="noopener">${icon('link')}Open script.google.com</a></li>
-        <li><b>Deploy it</b><p>Choose Deploy, New deployment, Web app. Set “Execute as” to Me and “Who has access” to Anyone. Then Deploy and allow it to send email as you.</p></li>
+        <li><b>Add the calendar</b><p>On the left of the same page, press + next to Services. Choose Google Calendar API and press Add.</p></li>
+        <li><b>Deploy it</b><p>Choose Deploy, New deployment, Web app. Set “Execute as” to Me and “Who has access” to Anyone. Then Deploy and allow access. Google will say it can edit your calendar, but this script only reads it.</p></li>
         <li><b>Paste the web app address here</b><form data-form="mail" novalidate><input class="inp" type="url" name="url" id="ml-url" placeholder="https://script.google.com/…/exec" aria-label="Web app address" autocomplete="off" data-keep><p class="ferr" data-s="merr" role="alert" hidden></p><button type="submit" class="btn sm primary">Connect</button></form></li>
       </ol>
     </div>
-    <div class="note">${icon('info')}<span>If “Anyone” is not in the list, your company account blocks it, so ask IT. You can still share or download work lists from Team work without this setup.</span></div>`;
+    <div class="note">${icon('info')}<span>If “Anyone” is not in the list, your company account blocks it, so ask IT. Without this setup, you can still download work lists from Team work.</span></div>`;
 }
 export const mailActions = {
   async mailCopy() {
@@ -136,11 +139,11 @@ export const mailActions = {
     el.disabled = false;
   },
   mailOff() {
-    openSheet(`<div class="tf"><div class="sh-top" style="margin-bottom:0"><h2>Disconnect email?</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
-      <p class="hint" style="margin:0">Star Desk stops sending. To connect again you will need to copy the script again, because its key changes.</p>
+    openSheet(`<div class="tf"><div class="sh-top" style="margin-bottom:0"><h2>Disconnect Google?</h2><button type="button" class="ibtn" data-s="close" aria-label="Close">${icon('x')}</button></div>
+      <p class="hint" style="margin:0">Star Desk stops sending email and showing your Google Calendar. To connect again you will need to copy the script again, because its key changes.</p>
       <div class="sh-acts"><span class="sp"></span><button type="button" class="btn" data-s="close">Cancel</button><button type="button" class="btn danger" data-s="ok">Disconnect</button></div></div>`, {
-      label: 'Disconnect email',
-      onMount(el) { el.querySelector('[data-s="ok"]').addEventListener('click', () => { disconnectMail(); closeSheet(); toast('Email disconnected'); }); }
+      label: 'Disconnect Google',
+      onMount(el) { el.querySelector('[data-s="ok"]').addEventListener('click', () => { disconnectMail(); readGoogle(); closeSheet(); toast('Google disconnected'); }); }
     });
   }
 };
@@ -149,6 +152,6 @@ export async function mailSubmit(form) {
   const fail = m => { err.textContent = m; err.hidden = !m; };
   if (!SCRIPT_URL.test(url)) { fail('Paste the Web app address. It starts with https://script.google.com and ends with /exec.'); return; }
   fail(''); btn.disabled = true; btn.textContent = 'Checking…';
-  try { const from = await connectMail(url); toast(`Email is on${from ? `, from ${from}` : ''}`); }
+  try { const from = await connectMail(url); toast(`Connected${from ? ` to ${from}` : ''}`); readGoogle(true); }
   catch (e) { fail(e.message); btn.disabled = false; btn.textContent = 'Connect'; }
 }

@@ -23,10 +23,13 @@ import { openDocument } from './documents.js';
 import { showMonth } from './compliance.js';
 import { leaveDays, leaveOn, leavesInMonth, monthTotal, leaveTotal, skippedText, rangeText, fmtN } from '../leaves.js';
 import { tagClass } from '../holidays.js';
+import { eventsBetween, isOn as googleOn } from '../gcal.js';
+import { openGoogle, googleLine } from './gcal.js';
 
 export const SRC = {
   holiday: ['Holidays', 'var(--red)', 'var(--red-s)'],
   event: ['Events', 'var(--grn)', 'var(--grn-s)'],
+  google: ['Google', 'var(--lime)', 'var(--lime-s)'],
   func: ['Functions', 'var(--rose)', 'var(--rose-s)'],
   task: ['To do', 'var(--or)', 'var(--or-s)'],
   work: ['Team work', 'var(--blu)', 'var(--blu-s)'],
@@ -61,6 +64,7 @@ export function itemsBetween(a, b, today = todayYmd()) {
     const c = EVENT_COLORS[e.color] || EVENT_COLORS.green;
     out.push({ src: 'event', date: e.date, id: e.id, time: e.time, title: e.title, sub: sub || 'Event', fg: c[0], bg: c[1] });
   }
+  for (const g of eventsBetween(a, b)) out.push({ src: 'google', ...g });
   for (const [d, lv] of leaveOn(a, b)) out.push({ src: 'leave', date: d, id: lv.id, half: lv.half, title: lv.half ? 'Half-day leave' : 'Leave', sub: lv.note || (lv.half ? 'Half day' : 'Full day') });
   // a work follow-up or EMI task falls on the same day as the item it belongs to, so show that item only
   for (const t of store.list('task')) if (inR(t.due_date) && !(t.link && (t.link.role === 'followup' || t.link.role === 'emi'))) out.push({ src: 'task', date: t.due_date, id: t.id, time: t.due_time, title: t.title, done: !!t.done, task: t });
@@ -78,7 +82,7 @@ export function itemsBetween(a, b, today = todayYmd()) {
   for (const v of store.list('visit')) if (inR(v.date)) out.push({ src: 'visit', date: v.date, id: v.id, title: visitTitle(v), sub: v.purpose || 'Local visit' });
   for (const x of tripDaysBetween(a, b)) out.push({ src: 'visit', date: x.date, id: x.trip.id, trip: true, first: x.date === x.trip.from, title: `${x.trip.place} trip`, sub: [x.trip.purpose, dayOf(x.trip, x.date)].filter(Boolean).join(' · ') || 'Outstation trip' });
   for (const d of pointDaysBetween(a, b)) out.push({ src: 'points', date: d.date, id: d.people[0] || '', time: d.remind ? '10:00' : null, title: `PFD with ${namesLabel(d.people)}`, sub: `Discuss ${d.count === 1 ? '1 point' : d.count + ' points'}${d.date < today ? ' · overdue' : ''}` });
-  const rank = { holiday: 0, leave: 1, func: 2, event: 2, renewal: 3, compliance: 4, emi: 5, work: 6, points: 7, visit: 8, task: 9 };
+  const rank = { holiday: 0, leave: 1, func: 2, event: 2, google: 2, renewal: 3, compliance: 4, emi: 5, work: 6, points: 7, visit: 8, task: 9 };
   return out.sort((x, y) => x.date.localeCompare(y.date) || rank[x.src] - rank[y.src] || (x.time ? 1 : 0) - (y.time ? 1 : 0) || (x.time || '').localeCompare(y.time || ''));
 }
 
@@ -113,7 +117,7 @@ function cell(d, items, ctx) {
 function agendaRow(it, today) {
   if (it.src === 'task') return taskRow(it.task, { mode: 'time', today });
   const [fg, bg] = colorOf(it);
-  const kind = { holiday: 'Holiday', event: 'Event', func: 'Function', leave: it.half ? 'Half day' : 'Leave', work: 'Work due', points: 'PFD', renewal: it.doc ? 'Ends' : 'Renewal', compliance: it.done ? 'Done' : 'Due', emi: 'EMI', visit: it.trip ? 'Trip' : 'Visit' }[it.src];
+  const kind = { holiday: 'Holiday', event: 'Event', google: it.kind, func: 'Function', leave: it.half ? 'Half day' : 'Leave', work: 'Work due', points: 'PFD', renewal: it.doc ? 'Ends' : 'Renewal', compliance: it.done ? 'Done' : 'Due', emi: 'EMI', visit: it.trip ? 'Trip' : 'Visit' }[it.src];
   return `<button type="button" class="ag${it.done ? ' ag-done' : ''}${it.src === 'leave' ? ' ag-lv' : ''}" data-act="openItem" data-src="${it.src}" data-id="${it.id}" data-d="${it.date}"${it.doc ? ' data-doc="1"' : ''}${it.trip ? ' data-trip="1"' : ''} style="--c:${fg};--b:${bg}">
     <span class="ag-k">${it.time ? esc(fmtTime(it.time)) : esc(kind)}</span>
     <span class="ag-tx"><b>${esc(it.title)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${icon('right')}</button>`;
@@ -137,8 +141,8 @@ export function render(ctx) {
   for (let i = 0; i < weeks * 7; i++) { const d = addDays(start, i); cells.push(cell(d, byDay.get(d) || [], ctx)); }
 
   const monthItems = items.filter(i => i.date.slice(0, 7) === st.month);
-  const cnt = k => (k === 'leave' ? monthTotal(st.month) : monthItems.filter(i => i.src === k && !i.done && (!i.trip || i.first || i.date === first)).length);
-  const legend = Object.entries(SRC).map(([k, [l, fg]]) => `<button type="button" class="chip lg" data-act="src" data-v="${k}" aria-pressed="${!st.hide.has(k)}"><i style="background:${fg}"${k === 'leave' ? ' class="sw-lv"' : ''}></i>${l}${cnt(k) ? ` <span class="n">${fmtN(cnt(k))}</span>` : ''}</button>`).join('');
+  const cnt = k => (k === 'leave' ? monthTotal(st.month) : monthItems.filter(i => i.src === k && !i.done && (i.first !== false || i.date === first)).length);
+  const legend = Object.entries(SRC).filter(([k]) => k !== 'google' || googleOn()).map(([k, [l, fg]]) => `<button type="button" class="chip lg" data-act="src" data-v="${k}" aria-pressed="${!st.hide.has(k)}"><i style="background:${fg}"${k === 'leave' ? ' class="sw-lv"' : ''}></i>${l}${cnt(k) ? ` <span class="n">${fmtN(cnt(k))}</span>` : ''}</button>`).join('');
 
   // the selected day
   const dayItems = itemsBetween(st.sel, st.sel, today);
@@ -178,6 +182,7 @@ export function render(ctx) {
             <div class="cal-dow" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => `<span${i === 6 ? ' class="sun"' : ''}>${d}</span>`).join('')}</div>
             <div class="cal-grid">${cells.join('')}</div>
           </div>
+          ${googleLine(first, addDays(first, daysIn - 1))}
         </section>
         ${ctx.wide ? '' : agenda + leavesCard()}
       </div>
@@ -265,6 +270,7 @@ export const actions = {
       holiday: () => openHolidaySheet(id),
       event: () => openEventSheet(id),
       func: () => openEventSheet(id),
+      google: () => openGoogle(id),
       leave: () => openLeaveSheet(id),
       work: () => openWorkSheet(id),
       renewal: () => (el.dataset.doc ? openDocument(id) : openFacility(id)),
