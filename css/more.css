@@ -532,3 +532,25 @@ input.ml-m{width:auto;height:42px;margin:4px 0 6px 78px;color:var(--tx);font-siz
 .stp .btn{margin-top:12px}
 .stp .inp{margin-top:10px}
 .hacts{display:flex;align-items:center;gap:10px;flex-shrink:0}
+
+/* Google Calendar events */
+.t-lime{background:var(--lime-s);color:var(--lime)}
+.tag.goo,.tagi.goo{color:var(--lime)}
+.grow-link .chk span{border-style:dashed;border-color:var(--lime)}
+.grow-link .chk .ic{opacity:1;color:var(--lime);stroke-width:2.4}
+.cu i.m{background:var(--lime)}
+.cu i{flex:none}.cu i.t{flex:none} /* the dot never takes the width of the title (.t) */
+.day:not([aria-pressed="true"]) .dots i.m{background:var(--lime)}
+.gx-when{display:flex;flex-direction:column;gap:2px;border-left:4px solid var(--lime);padding:4px 0 4px 14px}
+.gx-when b{font:400 24px/1.15 var(--head);letter-spacing:.01em;text-transform:uppercase}
+.gx-when span{font-size:15px;font-weight:600}
+.gx{margin:0;display:flex;flex-direction:column;gap:12px}
+.gx dt{font-size:12.5px;color:var(--mu)}
+.gx dd{margin:2px 0 0;font-size:14.5px;overflow-wrap:anywhere}
+.gx-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:10px;font-size:13px;color:var(--mu)}
+.gx-line .ic{width:15px;height:15px;flex-shrink:0}
+.gx-line .lnk{font-size:13px}
+.gx-line .lnk:disabled{color:var(--mu)}
+.gx-line.bad{align-items:flex-start;color:var(--amb)}
+.gx-line.bad span{flex:1 1 220px}
+.gx-line.bad .lnk{padding:0}
